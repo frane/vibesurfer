@@ -30,7 +30,14 @@ fn page_events(open_flags: &[&str]) {
         let r = ctx.vs(&args);
         assert_ok("session-open --events", &r);
         let s = body_first(&r);
-        let r = sv(&ctx, &s, &["open", &purl(&ctx, "/events.html")]);
+        // The fixture's `.localhost` name resolves through the proxy;
+        // without it, the loopback address.
+        let url = if open_flags.contains(&"--intercept") {
+            purl(&ctx, "/events.html")
+        } else {
+            ctx.url("/events.html")
+        };
+        let r = sv(&ctx, &s, &["open", &url]);
         assert_ok("open", &r);
         let page = body_first(&r);
         // The page shims queue the events; the daemon's pump puts them on the stream.
@@ -129,7 +136,7 @@ fn cell_events_sync_follows_the_events_before_it() {
         let r = ctx.vs(&["session-open", "--events"]);
         assert_ok("session-open --events", &r);
         let s = body_first(&r);
-        let r = sv(&ctx, &s, &["open", &purl(&ctx, "/events.html")]);
+        let r = sv(&ctx, &s, &["open", &ctx.url("/events.html")]);
         assert_ok("open", &r);
         let page = body_first(&r);
         let r = sv(

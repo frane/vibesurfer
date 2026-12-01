@@ -7,6 +7,7 @@ use std::sync::mpsc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2NavigationCompletedEventArgs2, COREWEBVIEW2_WEB_ERROR_STATUS,
+    COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
     COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
 };
 use webview2_com::{ContentLoadingEventHandler, NavigationCompletedEventHandler};
@@ -55,7 +56,8 @@ pub(super) fn navigate_and_wait(
     // A navigation that turns into a download ends unsuccessfully too, but
     // the page is unchanged and the file is on its way: not a failure.
     let downloaded = Rc::new(Cell::new(false));
-    let download_token = watch_downloads(web_view, downloaded.clone());
+    let (dtx, drx) = mpsc::channel();
+    let download_token = watch_downloads(web_view, downloaded.clone(), dtx);
     let committed = Rc::new(Cell::new(false));
     let loading = {
         let committed = committed.clone();
@@ -82,6 +84,15 @@ pub(super) fn navigate_and_wait(
                 other => other,
             },
         );
+    // A response that becomes a download ends the navigation as
+    // "connection aborted", and `DownloadStarting` may come just after.
+    if waited.is_ok()
+        && !downloaded.get()
+        && outcome.get() == Some(COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED.0)
+        && pump_until(&drx, DOWNLOAD_GRACE, primitive, "").is_ok()
+    {
+        downloaded.set(true);
+    }
 
     // Unsubscribe whatever happened, so a failed navigation does not
     // leave handlers on the page for every later one.
@@ -106,13 +117,22 @@ pub(super) fn navigate_and_wait(
     }
 }
 
-/// Set `flag` when a download starts on `web_view`. Returns the handler token.
-fn watch_downloads(web_view: &ICoreWebView2, flag: Rc<Cell<bool>>) -> Option<i64> {
+/// How long an aborted navigation waits for its download to report.
+const DOWNLOAD_GRACE: std::time::Duration = std::time::Duration::from_secs(1);
+
+/// Set `flag` (and send on `tx`) when a download starts on `web_view`.
+/// Returns the handler token.
+fn watch_downloads(
+    web_view: &ICoreWebView2,
+    flag: Rc<Cell<bool>>,
+    tx: mpsc::Sender<()>,
+) -> Option<i64> {
     use webview2_com::DownloadStartingEventHandler;
     use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_4;
     let v4 = web_view.cast::<ICoreWebView2_4>().ok()?;
     let handler = DownloadStartingEventHandler::create(Box::new(move |_, _| {
         flag.set(true);
+        let _ = tx.send(());
         Ok(())
     }));
     let mut token = 0i64;

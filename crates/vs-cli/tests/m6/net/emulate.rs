@@ -182,6 +182,12 @@ fn cell_emulate_sets_page_and_request_options() {
         );
         let r = sv(&ctx, &s, &["emulate", r#"{"offline":false}"#]);
         assert_ok("online", &r);
+        // The failed navigation may have left an error page (WebView2):
+        // back to the fixture before fetching from its origin.
+        assert_ok(
+            "reload online",
+            &sv(&ctx, &s, &["goto", &page, &purl(&ctx, "/echo-headers")]),
+        );
         assert_eq!(eval(&ctx, &s, &page, "String(navigator.onLine)"), "true");
         assert_eq!(eval(&ctx, &s, &page, probe), "ok");
     }
