@@ -13,11 +13,35 @@ pub(super) fn handle_session_open(daemon: &Daemon, req: &Request) -> String {
     let intercept = req.flags.contains_key("intercept");
     let popups = req.flags.contains_key("popups");
     let insecure = req.flags.contains_key("ignore-https-errors");
+    let events = req.flags.contains_key("events");
     match daemon.session_open_full(policy.as_deref(), isolated, intercept, popups, insecure) {
         Ok(SessionOpenResponse { session_id, token }) => {
+            // Page events from the start: the first page gets the shims.
+            if events {
+                if let Err(e) = daemon.set_events(&session_id, true) {
+                    return format_daemon_error(&e);
+                }
+            }
             let head = ResponseHead::ok(token).encode();
             format!("{head}{session_id}\n")
         }
+        Err(e) => format_daemon_error(&e),
+    }
+}
+
+/// `vs_events on|off --session=S`: page events on the session's stream.
+pub(super) fn handle_events(daemon: &Daemon, req: &Request) -> String {
+    let session = match require_session(req) {
+        Ok(s) => s,
+        Err(msg) => return format_error(ErrorCode::BadRequest, vec![msg]),
+    };
+    let on = match req.args.first().map(String::as_str) {
+        Some("on") => true,
+        Some("off") => false,
+        _ => return format_error(ErrorCode::BadRequest, vec!["vs_events: on|off".into()]),
+    };
+    match daemon.set_events(&session, on) {
+        Ok(()) => ResponseHead::ok(StateToken::ZERO).encode(),
         Err(e) => format_daemon_error(&e),
     }
 }

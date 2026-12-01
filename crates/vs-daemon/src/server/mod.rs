@@ -90,6 +90,7 @@ pub async fn serve(
     // leave behind. See `daemon::reaper`.
     crate::daemon::reaper::spawn(&daemon);
     crate::daemon::popups::spawn(&daemon);
+    crate::daemon::events::spawn(&daemon);
 
     let daemon = Arc::new(daemon);
     loop {
@@ -183,6 +184,7 @@ pub fn dispatch(daemon: &Daemon, req: &Request) -> String {
         "vs_auth" => engine_ops::handle_auth(daemon, req),
         "vs_inspect" => inspect_ops::handle_inspect(daemon, req),
         "vs_engine" => locate_ops::handle_engine(daemon, req),
+        "vs_events" => lifecycle::handle_events(daemon, req),
         "vs_locate" => locate_ops::handle_locate(daemon, req),
         "vs_move_to" => engine_ops::handle_cursor(daemon, req, "move_to"),
         "vs_click_at" => engine_ops::handle_cursor(daemon, req, "click_at"),

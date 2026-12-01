@@ -24,6 +24,11 @@ use vs_engine_webkit::{ClickOpts, Modifiers, MouseButton};
 /// document and yields it.
 pub const ENGINE_JS: &str = include_str!("engine.gen.js");
 
+/// The page shims (engine/shims): console messages, page errors, the
+/// document lifecycle, bindings, WebSockets, workers and file choosers,
+/// queued in `window.__ts` for the event pump (`daemon::events`).
+pub const SHIMS_JS: &str = include_str!("shims.gen.js");
+
 /// One call into the engine: `body` is an expression that may use the
 /// engine as `E`. With `install` false it only checks the engine is
 /// there (`{noengine:1}` when not), which keeps the 70 KB install

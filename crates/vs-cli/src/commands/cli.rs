@@ -74,6 +74,11 @@ pub enum Command {
         /// (self-signed dev servers).
         #[arg(long)]
         ignore_https_errors: bool,
+        /// With `--intercept`: pages carry the page shims, and console
+        /// messages, page errors and the document lifecycle reach
+        /// `vs net poll` as `ev` lines. For test clients.
+        #[arg(long)]
+        events: bool,
     },
     /// 2. Close the active session, or a whole sweep of them.
     #[command(visible_alias = "sc")]

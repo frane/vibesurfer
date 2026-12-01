@@ -16,6 +16,7 @@ mod audit;
 pub mod responses;
 
 mod engine_ops;
+pub(crate) mod events;
 mod human;
 mod input;
 mod inspect;
@@ -73,6 +74,9 @@ pub(crate) struct SessionState {
     pub(crate) popups: bool,
     /// The proxy does not check upstream certificates.
     pub(crate) ignore_https_errors: bool,
+    /// Pages carry the page shims, and their events reach the session's
+    /// stream (`vs_events`, see `daemon::events`).
+    pub(crate) events: bool,
 }
 
 impl SessionState {
@@ -85,6 +89,7 @@ impl SessionState {
             net: None,
             popups: false,
             ignore_https_errors: false,
+            events: false,
         }
     }
 }

@@ -1,0 +1,12 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>events</title></head>
+<body>
+<!-- Page events cell: a console message, then an uncaught error. -->
+<p>events</p>
+<script>
+  console.warn('hello', 42);
+  setTimeout(() => { throw new Error('boom'); }, 10);
+</script>
+</body>
+</html>

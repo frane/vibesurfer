@@ -17,6 +17,7 @@ impl Command {
                 intercept,
                 popups,
                 ignore_https_errors,
+                events,
             } => {
                 let mut r = Request::new("vs_session_open");
                 if let Some(p) = policy {
@@ -33,6 +34,9 @@ impl Command {
                 }
                 if *ignore_https_errors {
                     r = r.flag("ignore-https-errors");
+                }
+                if *events {
+                    r = r.flag("events");
                 }
                 r
             }

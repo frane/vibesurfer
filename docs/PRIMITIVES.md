@@ -378,6 +378,27 @@ body <base64>
 fulfilled). The newest bodies are kept, 16 MiB per session in total;
 `NOT_FOUND body=<id>` once evicted.
 
+### `vs_events on|off` (and `vs_session_open --events`)
+
+Page events for test clients, in `--intercept` sessions. With events
+on, every page of the session carries the page shims (`engine/shims`)
+from its first document, and the daemon drains what they queue onto the
+`vs_net_poll` stream:
+
+```
+ev <page> <base64 JSON array>
+rq <page> <base64 JSON array>
+```
+
+`ev` events have a `t`: `nav`, `domcontentloaded`, `load`, `console`
+(`type`, `text`, `args`), `pageerror` (`message`, `name`, `stack`),
+`call` (a binding: `id`, `name`, `args`), `request` / `response` /
+`requestfailed` (fetch and XHR seen in the page), the `ws*` WebSocket
+events, `worker`, and `filechooser`. `rq` rows are fetch/XHR requests
+the page holds while in-page routing is on. Answers go back as engine
+calls: `window.__ts.settle(id, {ok, v | e})` for a binding or a held
+request. Flag `events` in `vs_status`.
+
 ## 19c. `vs_engine` and `vs_locate`: the page engine
 
 Test clients (testsurfer and its ports) address elements with
