@@ -9,12 +9,12 @@
     "source": "github",
     "id": "1232706994"
   },
-  "version": "0.2.22",
+  "version": "0.3.0",
   "packages": [
     {
       "registryType": "npm",
       "identifier": "vibesurfer",
-      "version": "0.2.22",
+      "version": "0.3.0",
       "transport": {
         "type": "stdio"
       },

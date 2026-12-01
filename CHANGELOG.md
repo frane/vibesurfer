@@ -6,6 +6,10 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-01
+
+Test clients (testsurfer for Node, and its Rust port) now run their locators, waits, assertions, page events, emulation, API requests, clock, aria snapshots, HAR and traces in the daemon, so every client behaves alike and stays small.
+
 ### Added
 - The page engine that resolves Playwright-style locators now lives in vibesurfer (`engine/`, embedded in the daemon), and two primitives drive it: `vs_engine` runs one call into it, and `vs_locate` runs a locator request and, with `wait`, retries it in the daemon until the element is attached, visible, enabled and not covered, more than one matches, a locator handler's overlay appears, or time runs out. Chains continue into cross-origin frames. Clients need one round trip per action instead of one per attempt: testsurfer's bench suite took 284-300 ms on it against 526-537 ms before, on the same machine. CLI `vs engine` and `vs locate`; flag `locate`; spec in docs/PRIMITIVES.md 19c and ADR 0009. Cells `cell_locate_*`, `cell_engine_awaits_promises_and_reports_errors`.
 - Web-first assertions in the daemon: `vs_locate` op `expect` reads the element, judges the value in the page (text, regex, lists, attributes, checked state, classes, counts, viewport ratio, JS properties), and the daemon polls until the assertion holds; a timeout returns the last reading for the message.
