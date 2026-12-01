@@ -138,10 +138,11 @@ impl Daemon {
         let Ok(Value::Object(got)) = serde_json::from_str::<Value>(&value) else {
             return;
         };
-        let loaded = got
-            .get("ev")
-            .and_then(Value::as_array)
-            .is_some_and(|a| a.iter().any(|e| e["t"] == "domcontentloaded"));
+        let events = got.get("ev").and_then(Value::as_array);
+        if let Some(ev) = events {
+            self.trace_console(session_id, page_id, ev);
+        }
+        let loaded = events.is_some_and(|a| a.iter().any(|e| e["t"] == "domcontentloaded"));
         if loaded {
             self.mobile_document(session_id, page_id, handle);
             if self.emulates_media(session_id, page_id) {

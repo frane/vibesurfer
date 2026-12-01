@@ -748,19 +748,30 @@ impl Command {
                 op,
                 arg,
                 screenshots,
+                snapshots,
                 title,
+                error,
             } => {
+                use base64::Engine as _;
+                let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
                 let mut r = Request::new("vs_trace")
                     .arg(op.clone())
                     .flag_value("session", require_session(session_id)?);
                 if let Some(a) = arg {
-                    r = r.arg(a.clone());
+                    // The call spec is JSON on the command line, base64 on the wire.
+                    r = r.arg(if op == "call" { b64(a) } else { a.clone() });
                 }
                 if *screenshots {
                     r = r.flag("screenshots");
                 }
+                if *snapshots {
+                    r = r.flag("snapshots");
+                }
                 if let Some(t) = title {
                     r = r.flag_value("title", t.clone());
+                }
+                if let Some(e) = error {
+                    r = r.flag_value("error", b64(e));
                 }
                 r
             }

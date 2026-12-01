@@ -60,6 +60,7 @@ pub use responses::{
     OpenResponse, ReadResponse, SessionCloseResponse, SessionOpenResponse, SkillListResponse,
     SkillShowResponse, StatusResponse, ViewResponse, ViewportResponse, WaitResponse,
 };
+pub use trace::TraceOptions;
 
 /// One in-memory session.
 #[derive(Debug)]

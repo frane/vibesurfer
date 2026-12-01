@@ -659,17 +659,23 @@ pub enum Command {
         #[arg(long, default_value_t = 0)]
         timeout: u64,
     },
-    /// Playwright traces: `start [--screenshots] [--title T]` records
-    /// the session's actions, screenshots and network; `stop <path>`
-    /// writes the zip the trace viewer opens; `group <name>`/`group-end`
-    /// nest calls. For client libraries (testsurfer).
+    /// Playwright traces: `start [--screenshots] [--snapshots] [--title T]`
+    /// records the session's actions, screenshots and network; `stop
+    /// <path>` writes the zip the trace viewer opens, `chunk <path>` too
+    /// and goes on; `group <name>`/`group-end` nest calls; `call '<JSON>'`
+    /// and `end <id> [--error '<JSON>']` mark a client's API call. For
+    /// client libraries (testsurfer).
     Trace {
         op: String,
         arg: Option<String>,
         #[arg(long)]
         screenshots: bool,
         #[arg(long)]
+        snapshots: bool,
+        #[arg(long)]
         title: Option<String>,
+        #[arg(long)]
+        error: Option<String>,
     },
     #[command(name = "request")]
     ApiRequest {

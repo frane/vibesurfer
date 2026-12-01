@@ -95,22 +95,61 @@ pub(super) fn handle_emulate(daemon: &Daemon, req: &Request) -> String {
 /// `vs_trace start [--screenshots] [--title=T] | stop <path> | group <name> | group-end`
 /// (see `daemon::trace`).
 pub(super) fn handle_trace(daemon: &Daemon, req: &Request) -> String {
+    use base64::Engine as _;
     let session = match require_session(req) {
         Ok(s) => s,
         Err(msg) => return format_error(ErrorCode::BadRequest, vec![msg]),
     };
+    let json_arg = |s: Option<&String>| -> Option<serde_json::Value> {
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(s?.trim())
+            .ok()?;
+        serde_json::from_slice(&bytes).ok()
+    };
     let done = match req.args.first().map(String::as_str) {
-        Some("start") => daemon.trace_start(
-            &session,
-            req.flags.contains_key("screenshots"),
-            flag_value(req, "title").as_deref(),
-        ),
-        Some("stop") => match req.args.get(1) {
-            Some(p) => daemon.trace_stop(&session, std::path::Path::new(p)),
+        Some("start") => {
+            let title = flag_value(req, "title");
+            daemon.trace_start(
+                &session,
+                &crate::daemon::TraceOptions {
+                    screenshots: req.flags.contains_key("screenshots"),
+                    snapshots: req.flags.contains_key("snapshots"),
+                    title: title.as_deref(),
+                },
+            )
+        }
+        Some(op @ ("stop" | "chunk")) => match req.args.get(1) {
+            Some(p) if op == "stop" => daemon.trace_stop(&session, std::path::Path::new(p)),
+            Some(p) => daemon.trace_chunk(&session, std::path::Path::new(p)),
             None => {
                 return format_error(
                     ErrorCode::BadRequest,
-                    vec!["vs_trace stop: missing path".into()],
+                    vec![format!("vs_trace {op}: missing path")],
+                )
+            }
+        },
+        Some("call") => {
+            let Some(spec) = json_arg(req.args.get(1)) else {
+                return format_error(
+                    ErrorCode::BadRequest,
+                    vec!["vs_trace call <base64 JSON>".into()],
+                );
+            };
+            return match daemon.trace_call(&session, &spec) {
+                Ok(id) => format!("{}{id}\n", ResponseHead::ok(StateToken::ZERO).encode()),
+                Err(e) => format_daemon_error(&e),
+            };
+        }
+        Some("end") => match req.args.get(1) {
+            Some(id) => daemon.trace_end(
+                &session,
+                id,
+                json_arg(flag_value(req, "error").as_ref()),
+            ),
+            None => {
+                return format_error(
+                    ErrorCode::BadRequest,
+                    vec!["vs_trace end: missing call id".into()],
                 )
             }
         },
@@ -128,7 +167,7 @@ pub(super) fn handle_trace(daemon: &Daemon, req: &Request) -> String {
         _ => {
             return format_error(
                 ErrorCode::BadRequest,
-                vec!["vs_trace: start|stop <path>|group <name>|group-end".into()],
+                vec!["vs_trace: start|stop <path>|chunk <path>|group <name>|group-end|call <spec>|end <id>".into()],
             )
         }
     };
