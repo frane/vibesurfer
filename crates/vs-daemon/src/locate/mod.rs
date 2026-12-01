@@ -17,6 +17,8 @@
 use std::time::Duration;
 
 use serde_json::{json, Value};
+use vs_engine_webkit::engine::{CursorOp, InputMode};
+use vs_engine_webkit::{ClickOpts, Modifiers, MouseButton};
 
 /// The engine install expression: defines `window.__tse` once per
 /// document and yields it.
@@ -82,6 +84,81 @@ pub struct LocateRequest {
     /// Locator chains whose appearance interrupts the wait, so the
     /// client can run its handler (`page.addLocatorHandler`).
     pub handlers: Vec<Value>,
+    /// Click the point the request finds (op `clickPoint`).
+    pub click: Option<ClickSpec>,
+}
+
+/// How to click the located point: `click` in a `vs_locate` request,
+/// `{ mode, button, count, modifiers, zoom }`, all optional.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ClickSpec {
+    pub mode: InputMode,
+    /// Another button, a multi-click or modifiers; `None` for a plain
+    /// left click, the only kind checked for a click lost to a re-render.
+    pub opts: Option<ClickOpts>,
+    /// The page zoom: points are CSS pixels, input is in view pixels.
+    pub zoom: f64,
+}
+
+impl ClickSpec {
+    fn parse(v: &Value) -> Result<Self, String> {
+        let text = |key: &str| v.get(key).and_then(Value::as_str);
+        let mode = match text("mode") {
+            None => InputMode::Robotic,
+            Some(m) => InputMode::parse(m).ok_or(format!("vs_locate: bad click mode {m:?}"))?,
+        };
+        let button = match text("button") {
+            None | Some("left") => MouseButton::Left,
+            Some("right") => MouseButton::Right,
+            Some("middle") => MouseButton::Middle,
+            Some(b) => return Err(format!("vs_locate: bad click button {b:?}")),
+        };
+        let count = match v.get("count").and_then(Value::as_u64) {
+            None => 1,
+            Some(n @ 1..=3) => u8::try_from(n).unwrap_or(1),
+            Some(n) => return Err(format!("vs_locate: bad click count {n} (1..3)")),
+        };
+        let modifiers = match text("modifiers") {
+            None | Some("") => Modifiers::default(),
+            Some(m) => {
+                Modifiers::parse(m).ok_or(format!("vs_locate: bad click modifiers {m:?}"))?
+            }
+        };
+        let zoom = v
+            .get("zoom")
+            .and_then(Value::as_f64)
+            .filter(|z| *z > 0.0)
+            .unwrap_or(1.0);
+        let plain = button == MouseButton::Left && count == 1 && !modifiers.any();
+        let opts = (!plain).then_some(ClickOpts {
+            button,
+            count,
+            modifiers,
+        });
+        Ok(Self { mode, opts, zoom })
+    }
+
+    /// The input for a click at CSS point `(x, y)`.
+    pub(crate) fn op_at(&self, x: f64, y: f64) -> CursorOp {
+        let (x, y) = (x * self.zoom, y * self.zoom);
+        match self.opts {
+            None => CursorOp::ClickAt { x, y },
+            Some(opts) => CursorOp::Click { x, y, opts },
+        }
+    }
+}
+
+/// The `{x, y}` point a `clickPoint` reply carries (serialized).
+pub(crate) fn point_of(reply: &Value) -> Option<(f64, f64)> {
+    let p = reply.get("v")?.get("v")?;
+    Some((p.get("x")?.as_f64()?, p.get("y")?.as_f64()?))
+}
+
+/// What a `clickSeen` reply says about the last native click: its
+/// release reached the page (`up`) and a click event fired (`click`).
+pub(crate) fn click_seen(reply: &Value) -> Option<(bool, bool)> {
+    let s = reply.get("v")?.get("v")?;
+    Some((s.get("up")?.as_bool()?, s.get("click")?.as_bool()?))
 }
 
 impl LocateRequest {
@@ -106,18 +183,37 @@ impl LocateRequest {
             Some(Value::Array(a)) => a,
             Some(_) => return Err("vs_locate: handlers is not an array".into()),
         };
+        let click = match obj.remove("click") {
+            None | Some(Value::Null) => None,
+            Some(c) => Some(ClickSpec::parse(&c)?),
+        };
         if !obj.get("steps").is_some_and(Value::is_array) {
             return Err("vs_locate: steps is not an array".into());
         }
         if !obj.get("op").is_some_and(Value::is_string) {
             return Err("vs_locate: op is not a string".into());
         }
+        if click.is_some() && obj.get("op").and_then(Value::as_str) != Some("clickPoint") {
+            return Err("vs_locate: click needs op clickPoint".into());
+        }
         Ok(Self {
             engine: v,
             func,
             wait,
             handlers,
+            click,
         })
+    }
+
+    /// The same chain with another one-element op (first match).
+    pub(crate) fn with_op(&self, op: &str) -> Value {
+        let mut v = self.engine.clone();
+        if let Some(o) = v.as_object_mut() {
+            o.insert("op".into(), json!(op));
+            o.insert("args".into(), json!({}));
+            o.insert("first".into(), json!(true));
+        }
+        v
     }
 
     /// The `E.loc` call for `engine` (this request, or a slice of it).
@@ -237,6 +333,39 @@ mod tests {
         assert_eq!(
             LocateRequest::loc_body(&r.engine, r.func.as_deref()),
             format!("E.loc({},((e)=>e))", r.engine)
+        );
+    }
+
+    #[test]
+    fn a_click_is_plain_unless_it_says_otherwise() {
+        let req = |click: &str| {
+            LocateRequest::parse(&format!(
+                r#"{{"steps":[],"op":"clickPoint","click":{click}}}"#
+            ))
+        };
+        let plain = req(r#"{"zoom":2}"#).unwrap().click.unwrap();
+        assert_eq!(plain.opts, None);
+        assert_eq!(plain.mode, InputMode::Robotic);
+        // CSS pixels times the zoom.
+        assert!(matches!(
+            plain.op_at(10.0, 5.0),
+            CursorOp::ClickAt { x, y } if (x - 20.0).abs() < 1e-9 && (y - 10.0).abs() < 1e-9
+        ));
+        let right = req(r#"{"button":"right","count":2,"modifiers":"shift","mode":"human"}"#)
+            .unwrap()
+            .click
+            .unwrap();
+        let opts = right.opts.unwrap();
+        assert_eq!(
+            (opts.button, opts.count, opts.modifiers.shift),
+            (MouseButton::Right, 2, true)
+        );
+        assert_eq!(right.mode, InputMode::Human);
+        assert!(req(r#"{"count":4}"#).unwrap_err().contains("count"));
+        assert!(
+            LocateRequest::parse(r#"{"steps":[],"op":"text","click":{}}"#)
+                .unwrap_err()
+                .contains("clickPoint")
         );
     }
 

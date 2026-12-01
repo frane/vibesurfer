@@ -416,6 +416,24 @@ With `wait`, only `none` and `retry` are retried. A reply with
 `timeout: true` is the last attempt when time ran out, with the last
 `why` seen. Page state and `e` as for `vs_engine`.
 
+Assertions use op `expect` (`many`), with `args` `{ read, test, not,
+missingOk }`: `read` names an element op (or a many op with `many:
+true`), `test` how its value passes (`eq`, `text`, `texts`, `attr`,
+`checked`, `ratio`, `classes`, `classesEach`, `count`, `attached`; see
+`engine/src/expect.ts`). Until the assertion holds the reply is `retry`
+with the last reading in `sample` (`pass`, `found`, `r` the value read,
+`n`, `p`), so a timeout says what the page showed.
+
+`click` (with op `clickPoint`) clicks the point once it is ready, with
+native input: `{ mode, button, count, modifiers, zoom }`, all optional
+(robotic, left, 1, none, 1). Focus then settles as after a real press,
+and a plain left click whose release reached the page without a click
+event (a re-render between press and release) is repeated where the
+element now is, up to three clicks. The response head carries the
+click's token and the tree change follows the `result=` line, as a
+`vs_click_at` body; the reply's `clicks` counts the clicks, and with
+more than one the change is relative to the second-to-last.
+
 ---
 
 ## M5.5 amendments

@@ -12,6 +12,7 @@ use vs_protocol::{ErrorCode, Request, ResponseHead, StateToken};
 use super::helpers::{flag_value, format_daemon_error, format_error, require_session};
 use crate::daemon::Daemon;
 use crate::locate::LocateRequest;
+use crate::page_state::ViewForm;
 
 /// `vs_locate`'s wait when the request sets no `--timeout`.
 const DEFAULT_LOCATE_MS: u64 = 30_000;
@@ -81,7 +82,17 @@ pub(super) fn handle_locate(daemon: &Daemon, req: &Request) -> String {
         &request,
         Duration::from_millis(budget_ms),
     ) {
-        Ok(v) => reply(&v),
+        Ok((v, None)) => reply(&v),
+        // A click: the head carries its token, and the tree change
+        // follows the result line, as a vs_click_at body does.
+        Ok((v, Some((token, form)))) => {
+            let change = match form {
+                ViewForm::Full(tree) => tree.encode(),
+                ViewForm::Delta(ops) => vs_protocol::delta::encode(&ops),
+                ViewForm::NoChange => String::new(),
+            };
+            format!("{}result={v}\n{change}", ResponseHead::ok(token).encode())
+        }
         Err(e) => format_daemon_error(&e),
     }
 }

@@ -40,6 +40,30 @@ fn point(r: &Value) -> (f64, f64) {
 }
 
 #[test]
+fn cell_locate_clicks_the_point_it_finds() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let (_s, page, before) = open_fixture(&ctx, "/locate.html");
+        let request = json!({ "steps": css("#count"), "op": "clickPoint", "args": {}, "wait": true, "click": {} });
+        let out = ctx.vs(&["locate", &page, &request.to_string(), "--timeout=5000"]);
+        let r = reply("locate click", &out);
+        assert_eq!(r["k"], "ok", "{r}");
+        assert_eq!(r["clicks"], 1, "one native click, not lost: {r}");
+        // The click's token heads the reply, as a vs_click_at's does.
+        assert_ne!(crate::support::token_of(&out), before, "{}", out.stdout);
+        let text = reply(
+            "count",
+            &ctx.vs(&[
+                "engine",
+                &page,
+                "document.getElementById('count').textContent",
+            ]),
+        );
+        assert_eq!(text["v"], "1", "the page saw exactly one click: {text}");
+    }
+}
+
+#[test]
 fn cell_locate_waits_until_an_element_is_ready() {
     for _ in each_available_backend() {
         let ctx = TestContext::start();

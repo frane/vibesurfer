@@ -12,9 +12,11 @@ use super::audit::AuditCtx;
 use super::Daemon;
 use crate::error::{DaemonError, Result};
 use crate::locate::{
-    call_script, classify, direct_script, offset_point, retry_delay, take_delay, take_script,
-    FrameHop, LocateRequest, Step,
+    call_script, classify, click_seen, direct_script, offset_point, point_of, retry_delay,
+    take_delay, take_script, ClickSpec, FrameHop, LocateRequest, Step,
 };
+use crate::page_state::ViewForm;
+use vs_protocol::StateToken;
 
 /// How long a call may wait for a promise the page has not settled.
 pub const PENDING_BUDGET: Duration = Duration::from_secs(60);
@@ -61,6 +63,9 @@ impl Daemon {
     /// there and ready (`k: ok`), more than one matches (`k: strict`),
     /// the page throws, a handler's locator shows up (`k: handler`), or
     /// `budget` runs out (the last reply, with `timeout: true`).
+    ///
+    /// With `click`, a ready point is clicked with native input; the
+    /// click's token and tree change come back too (see `click_located`).
     pub fn locate(
         &self,
         session_id: &str,
@@ -68,7 +73,7 @@ impl Daemon {
         frame: Option<&str>,
         req: &LocateRequest,
         budget: Duration,
-    ) -> Result<Value> {
+    ) -> Result<(Value, Option<(StateToken, ViewForm)>)> {
         let shown = format!(
             "{} {}",
             req.engine.get("op").and_then(Value::as_str).unwrap_or(""),
@@ -85,9 +90,98 @@ impl Daemon {
             let handle = self.engine_handle_for(session_id, page_id)?;
             let deadline = Instant::now() + budget;
             let r = self.locate_loop(handle, frame, req, deadline)?;
+            let out = match req.click {
+                Some(click) if r.get("k").and_then(Value::as_str) == Some("ok") => {
+                    let at = (session_id, page_id, handle, frame);
+                    let (r, view) = self.click_located(at, req, click, r, deadline)?;
+                    (r, Some(view))
+                }
+                _ => (r, None),
+            };
             ctx.after_token = Some(self.current_token(session_id, page_id)?);
-            Ok(r)
+            Ok(out)
         })
+    }
+
+    /// Click the point `found` holds, as testsurfer clicked before this
+    /// moved into the daemon: native input, then focus settles the way
+    /// a real press leaves it. A plain left click whose release reached
+    /// the page without a click event (the page re-rendered between
+    /// press and release, so the two landed on different elements) is
+    /// clicked again where the element now is, twice at most. The reply
+    /// gains `clicks`; the view is the last click's tree change, which
+    /// only stands alone when there was one click.
+    fn click_located(
+        &self,
+        (session_id, page_id, handle, frame): (&str, &str, PageHandle, Option<&str>),
+        req: &LocateRequest,
+        click: ClickSpec,
+        found: Value,
+        deadline: Instant,
+    ) -> Result<(Value, (StateToken, ViewForm))> {
+        let mut reply = found;
+        let mut clicks = 0u32;
+        // The page as the click left it (URL, iframes, service worker):
+        // the clients' URL and frame list follow these.
+        let mut after: Option<Value>;
+        let view = loop {
+            let (x, y) = point_of(&reply).ok_or_else(|| {
+                DaemonError::Other(anyhow::anyhow!("vs_locate: clickPoint gave no point"))
+            })?;
+            let view = self.cursor_op(session_id, page_id, click.op_at(x, y), click.mode)?;
+            clicks += 1;
+            // Focus moves as after a real press; a failure here is the
+            // page navigating away, which the click itself caused.
+            after = self
+                .locate_once(handle, frame, &req.with_op("settleFocus"), None, deadline)
+                .ok();
+            if click.opts.is_some() || clicks == 3 || !self.click_lost(handle, frame, req)? {
+                break view;
+            }
+            let again =
+                self.locate_once(handle, frame, &req.engine, req.func.as_deref(), deadline)?;
+            if again.get("k").and_then(Value::as_str) != Some("ok") {
+                break view;
+            }
+            reply = again;
+        };
+        if let Some(o) = reply.as_object_mut() {
+            o.insert("clicks".into(), json!(clicks));
+            for key in ["u", "fc", "sw"] {
+                if let Some(v) = after.as_ref().and_then(|a| a.get(key)) {
+                    o.insert(key.into(), v.clone());
+                }
+            }
+        }
+        Ok((reply, view))
+    }
+
+    /// Whether the last native click's release reached the page without
+    /// a click event. The page can answer before the mouse events
+    /// arrive (WebKit sends each once the last is acknowledged), so wait
+    /// for the release first, up to half a second.
+    fn click_lost(
+        &self,
+        handle: PageHandle,
+        frame: Option<&str>,
+        req: &LocateRequest,
+    ) -> Result<bool> {
+        let until = Instant::now() + Duration::from_millis(500);
+        loop {
+            let Ok(r) = self.locate_once(handle, frame, &req.with_op("clickSeen"), None, until)
+            else {
+                return Ok(false);
+            };
+            match click_seen(&r) {
+                None | Some((_, true)) => return Ok(false),
+                Some((true, false)) => return Ok(true),
+                Some((false, false)) => {}
+            }
+            if Instant::now() >= until {
+                return Ok(false);
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
     }
 
     fn locate_loop(

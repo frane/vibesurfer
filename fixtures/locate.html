@@ -10,6 +10,7 @@
 <button id="late" style="display: none">Late</button>
 <button>Twin</button>
 <button>Twin</button>
+<button id="count" onclick="this.textContent = String(Number(this.textContent) + 1)">0</button>
 <script>
   setTimeout(() => { document.getElementById('late').style.display = ''; }, 300);
   const xo = new URLSearchParams(location.search).get('xo');
