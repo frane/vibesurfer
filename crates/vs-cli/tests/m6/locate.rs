@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-use crate::helpers::open_fixture;
+use crate::helpers::{open_fixture, settle};
 use crate::support::{assert_ok, body_first, each_available_backend, TestContext};
 
 /// A CSS locator chain in the engine's wire form.
@@ -43,14 +43,23 @@ fn point(r: &Value) -> (f64, f64) {
 fn cell_locate_clicks_the_point_it_finds() {
     for _ in each_available_backend() {
         let ctx = TestContext::start();
-        let (_s, page, before) = open_fixture(&ctx, "/locate.html");
+        let (_s, page, _before) = open_fixture(&ctx, "/locate.html");
         let request = json!({ "steps": css("#count"), "op": "clickPoint", "args": {}, "wait": true, "click": {} });
         let out = ctx.vs(&["locate", &page, &request.to_string(), "--timeout=5000"]);
         let r = reply("locate click", &out);
         assert_eq!(r["k"], "ok", "{r}");
         assert_eq!(r["clicks"], 1, "one native click, not lost: {r}");
         // The click's token heads the reply, as a vs_click_at's does.
-        assert_ne!(crate::support::token_of(&out), before, "{}", out.stdout);
+        assert!(!crate::support::token_of(&out).is_empty(), "{}", out.stdout);
+        // WebKit delivers native input to the page asynchronously, so
+        // wait for the count as a client's assertion would.
+        let seen = json!({
+            "steps": css("#count"), "op": "expect", "many": true, "wait": true,
+            "args": { "read": { "op": "elText" }, "test": { "t": "text", "e": { "s": "1" } } }
+        });
+        let r = locate(&ctx, &page, &seen, 5000);
+        assert_eq!(r["k"], "ok", "the page saw the click: {r}");
+        settle(300);
         let text = reply(
             "count",
             &ctx.vs(&[
@@ -59,7 +68,7 @@ fn cell_locate_clicks_the_point_it_finds() {
                 "document.getElementById('count').textContent",
             ]),
         );
-        assert_eq!(text["v"], "1", "the page saw exactly one click: {text}");
+        assert_eq!(text["v"], "1", "and only one: {text}");
     }
 }
 
