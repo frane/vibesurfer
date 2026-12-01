@@ -31,7 +31,7 @@ const PERSIST: &[&str] = &["install", "fixed", "system"];
 fn installs(scripts: &[String]) -> bool {
     scripts
         .iter()
-        .any(|s| s.contains(r#"__tsClock"#) && s.contains(r#"({"kind":"install""#))
+        .any(|s| s.contains("__tsClock") && s.contains(r#"({"kind":"install""#))
 }
 
 impl Daemon {
