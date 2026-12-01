@@ -184,7 +184,7 @@ binary lands at a daemon-chosen path; the response carries the path,
 not the bytes.
 
 For test clients, `--scale=<dpr>` writes the image at that device scale
-of the page's CSS width (the engine captures at the screen's backing
+of the page's CSS width (`device`: the page's own `devicePixelRatio`) (the engine captures at the screen's backing
 scale; a whole multiple of `dpr` is box-downscaled), as Playwright's
 screenshots are, and `--clip=x,y,w,h` crops it to a box in CSS px
 (scale 1 unless given).

@@ -113,15 +113,27 @@ impl Daemon {
         session_id: &str,
         page_id: &str,
         scope: CaptureScope,
-        dpr: f64,
+        dpr: Option<f64>,
         clip: Option<Clip>,
     ) -> Result<super::responses::CaptureResponse> {
         let shot = self.capture(session_id, page_id, scope)?;
         let handle = self.engine_handle_for(session_id, page_id)?;
-        let css_width = match self.inner.engine.eval_js(handle, "window.innerWidth") {
-            Ok(EvalResult::Ok { value, .. }) => value.trim().parse::<f64>().unwrap_or(0.0),
-            _ => 0.0,
+        // The page's CSS width, and its own device pixel ratio for `--scale=device`.
+        let (css_width, page_dpr) = match self
+            .inner
+            .engine
+            .eval_js(handle, "JSON.stringify([innerWidth, devicePixelRatio])")
+        {
+            Ok(EvalResult::Ok { value, .. }) => {
+                let v: Vec<f64> = serde_json::from_str(&value).unwrap_or_default();
+                (
+                    v.first().copied().unwrap_or(0.0),
+                    v.get(1).copied().unwrap_or(1.0),
+                )
+            }
+            _ => (0.0, 1.0),
         };
+        let dpr = dpr.unwrap_or(page_dpr);
         let bad = |e: String| DaemonError::Other(anyhow::anyhow!("vs_capture: {e}"));
         let img = image::open(&shot.path)
             .map_err(|e| bad(e.to_string()))?

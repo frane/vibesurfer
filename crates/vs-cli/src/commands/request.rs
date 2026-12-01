@@ -261,7 +261,7 @@ impl Command {
                     req = req.flag("full-page");
                 }
                 if let Some(s) = scale {
-                    req = req.flag_value("scale", s.to_string());
+                    req = req.flag_value("scale", s.clone());
                 }
                 if let Some(c) = clip {
                     req = req.flag_value("clip", c.clone());

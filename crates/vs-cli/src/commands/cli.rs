@@ -246,9 +246,10 @@ pub enum Command {
         #[arg(long, alias = "b64")]
         base64: bool,
         /// Scale the image to this device pixel ratio of the page's CSS
-        /// width (test clients: Playwright screenshots).
+        /// width, or `device` for the page's own (test clients:
+        /// Playwright screenshots).
         #[arg(long)]
-        scale: Option<f64>,
+        scale: Option<String>,
         /// Crop to a box in CSS px: `x,y,w,h`.
         #[arg(long)]
         clip: Option<String>,

@@ -62,6 +62,14 @@ fn cell_capture_scales_and_clips() {
             png_size(body_rest(&r).lines().next().unwrap_or("")),
             (120, 80)
         );
+        // `device`: the page's own devicePixelRatio (2 on a Retina screen).
+        let dpr = eval_js(&ctx, &page, "devicePixelRatio");
+        let dpr: f64 = dpr.trim_matches('"').parse().unwrap_or(1.0);
+        let r = ctx.vs(&["capture", &page, "--scale=device", &session]);
+        assert_ok("device", &r);
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let want = (400.0 * dpr) as u32;
+        assert_eq!(png_size(body_rest(&r).lines().next().unwrap_or("")).0, want);
         let r = ctx.vs(&["capture", &page, "--clip=1,2,0,4", &session]);
         assert!(r.stdout.contains("BAD_REQUEST"), "{}", r.stdout);
     }

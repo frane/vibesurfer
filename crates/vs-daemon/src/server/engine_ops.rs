@@ -86,15 +86,20 @@ pub(super) fn handle_capture(daemon: &Daemon, req: &Request) -> String {
         }
         None => None,
     };
-    let scale = match flag_value(req, "scale").map(|s| s.parse::<f64>()) {
-        Some(Ok(s)) if s > 0.0 => Some(s),
-        Some(_) => {
-            return format_error(
-                ErrorCode::BadRequest,
-                vec!["vs_capture: bad --scale".into()],
-            )
-        }
-        None => clip.map(|_| 1.0),
+    // `--scale=<dpr>`, or `device` for the page's own devicePixelRatio.
+    // Outer None: no post-processing; inner None: the page's ratio.
+    let scale: Option<Option<f64>> = match flag_value(req, "scale").as_deref() {
+        Some("device") => Some(None),
+        Some(s) => match s.parse::<f64>() {
+            Ok(s) if s > 0.0 => Some(Some(s)),
+            _ => {
+                return format_error(
+                    ErrorCode::BadRequest,
+                    vec!["vs_capture: bad --scale (a ratio, or device)".into()],
+                )
+            }
+        },
+        None => clip.map(|_| None),
     };
     let shot = match scale {
         Some(dpr) => daemon.capture_scaled(&session_id, &page_id, scope, dpr, clip),
