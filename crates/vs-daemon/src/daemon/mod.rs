@@ -20,6 +20,7 @@ mod human;
 mod input;
 mod inspect;
 mod lifecycle;
+mod locate;
 mod net_ops;
 mod page_ops;
 pub mod pending;

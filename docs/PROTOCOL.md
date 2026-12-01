@@ -259,9 +259,11 @@ daemon	version=<x.y.z>	proto=<n>	flags=<csv>
   described here; the invariants below hold for any `proto=1` daemon.
 - `flags` is a comma-separated list of negotiable capabilities a client
   may switch on when present. Current flags: `actDeltas` (writes return
-  the post-write tree delta inline, see below) and `clickVia` (robotic
-  ref-click fast path). Clients read this line instead of pinning a
-  hardcoded daemon version.
+  the post-write tree delta inline, see below), `clickVia` (robotic
+  ref-click fast path), `wheel`, `cookies`, `clickOptions`, `zoom`,
+  `webm`, `drop` (the 0.2.19 input and recording primitives) and
+  `locate` (`vs_engine` and `vs_locate`, see PRIMITIVES.md 19c).
+  Clients read this line instead of pinning a hardcoded daemon version.
 
 Compatibility within `proto=1` is guaranteed: new daemons may add flags
 and primitives, but the framing, token semantics, delta grammar, and the

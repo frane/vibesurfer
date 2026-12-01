@@ -653,6 +653,25 @@ impl Command {
                         .flag_value("session", s),
                 }
             }
+            Self::Engine { page, body, frame } => {
+                let mut r = Request::new("vs_engine")
+                    .arg(page.clone())
+                    .arg(body.clone())
+                    .flag_value("session", require_session(session_id)?);
+                if let Some(f) = frame {
+                    r = r.flag_value("frame", f.clone());
+                }
+                r
+            }
+            Self::Locate {
+                page,
+                request,
+                timeout,
+            } => Request::new("vs_locate")
+                .arg(page.clone())
+                .arg(request.clone())
+                .flag_value("session", require_session(session_id)?)
+                .flag_value("timeout", timeout.to_string()),
             Self::Serve { .. } => {
                 anyhow::bail!("vs_serve is local; route via main, not the wire dispatcher");
             }

@@ -33,6 +33,7 @@ mod fingerprint;
 mod inspect;
 mod isolation;
 mod lifecycle;
+mod locate;
 mod memory;
 mod net;
 mod pointer;

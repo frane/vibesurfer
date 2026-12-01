@@ -1,0 +1,13 @@
+{
+  "name": "vibesurfer-engine",
+  "private": true,
+  "type": "module",
+  "description": "The page engine the vibesurfer daemon installs for locators. Built into crates/vs-daemon/src/locate/engine.gen.js.",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node build.mjs --check"
+  },
+  "devDependencies": {
+    "esbuild": "0.25.12"
+  }
+}

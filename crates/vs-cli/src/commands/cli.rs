@@ -579,6 +579,26 @@ pub enum Command {
         #[command(subcommand)]
         sub: NetSub,
     },
+    /// One call into the page engine that resolves locators: `body` is
+    /// an expression that may use the engine as `E`. Prints its JSON
+    /// reply. For client libraries (testsurfer) and debugging.
+    Engine {
+        page: String,
+        body: String,
+        /// Run in the subframe with this URL.
+        #[arg(long)]
+        frame: Option<String>,
+    },
+    /// Run a locator request (JSON: steps, op, args, wait, ...) in the
+    /// page engine. With `"wait": true` the daemon retries until the
+    /// element is ready or `--timeout` runs out. Prints the JSON reply.
+    Locate {
+        page: String,
+        request: String,
+        /// Milliseconds to wait, with `"wait": true`.
+        #[arg(long, default_value_t = 30_000)]
+        timeout: u64,
+    },
     /// Record a page to an H.264 MP4 (real-time openh264, plays
     /// everywhere). `start` spawns a background capture at `--fps`;
     /// `stop` flushes and writes the file. Both print the output path.

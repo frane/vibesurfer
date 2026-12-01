@@ -42,6 +42,21 @@ jobs:
             exit 1
           fi
 
+  engine-bundle:
+    # The daemon embeds crates/vs-daemon/src/locate/engine.gen.js, built
+    # from engine/src by engine/build.mjs. Fail when someone edited the
+    # sources and did not rebuild.
+    name: page engine bundle in sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: npm ci
+        working-directory: engine
+      - run: node engine/build.mjs --check
+
   clippy:
     name: cargo clippy (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

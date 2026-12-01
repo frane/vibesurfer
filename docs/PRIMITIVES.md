@@ -378,6 +378,44 @@ body <base64>
 fulfilled). The newest bodies are kept, 16 MiB per session in total;
 `NOT_FOUND body=<id>` once evicted.
 
+## 19c. `vs_engine` and `vs_locate`: the page engine
+
+Test clients (testsurfer and its ports) address elements with
+Playwright-style locators. Those resolve in the page, in an engine the
+daemon installs in each document on first use (source in `engine/`,
+bundled into `crates/vs-daemon/src/locate/engine.gen.js`). Both
+primitives answer `result=<json>`, as `vs_inspect eval` does; they serve
+client libraries, not agents ([ADR 0009](decisions/0009-locators-in-the-daemon.md)).
+Flag `locate` in `vs_status`.
+
+`vs_engine <page> <body> [--frame=URL]`: evaluate `body`, an expression
+that may use the engine as `E`, in the page or in the subframe with
+that URL. A promise is awaited (up to 60 s). The reply carries `v` (the
+value, in the engine's serialized form), or `e` (`name`, `message`,
+`stack`) when the code threw, and the page state `u` (URL), `fc`
+(iframe count) and `sw` (a service worker controls the page). `gone`
+means the document went away under the call.
+
+`vs_locate <page> <request> [--timeout=MS]`: run a locator request. The
+request is JSON: `steps` (the chain), `op`, `args`, `many` (an op over
+every match), `first` (take the first match instead of failing strict
+mode), `fn` (a function source the op calls), `wait`, and `handlers`
+(locator chains to watch while waiting). Without `wait` it answers after
+one attempt; with it the daemon retries, at Playwright's cadence, until
+the reply is final or `--timeout` (default 30000) runs out. A chain that
+reaches a cross-origin frame continues inside it, and a point it
+returns moves by the frame's offset. The reply's `k`:
+
+- `ok`: done; `v` (serialized), `n` (matches), `p` (preview of the element).
+- `none`: nothing matched.
+- `retry`: matched, but not ready (`why`: not visible, not enabled, covered).
+- `strict`: more than one matched; `strict` lists previews, `n` counts.
+- `handler`: the locator of handler `i` is visible; run it and ask again.
+
+With `wait`, only `none` and `retry` are retried. A reply with
+`timeout: true` is the last attempt when time ran out, with the last
+`why` seen. Page state and `e` as for `vs_engine`.
+
 ---
 
 ## M5.5 amendments

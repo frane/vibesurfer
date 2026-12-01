@@ -1,0 +1,23 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>locate</title>
+<style>body { margin: 0; } iframe { position: absolute; left: 200px; top: 150px; width: 300px; height: 200px; border: 0; }</style>
+</head>
+<body>
+<!-- vs_locate cells: a button that shows after 300 ms, two buttons
+     with the same name (strict mode), and, with ?xo=<url>, a
+     cross-origin iframe at a known offset. -->
+<button id="late" style="display: none">Late</button>
+<button>Twin</button>
+<button>Twin</button>
+<script>
+  setTimeout(() => { document.getElementById('late').style.display = ''; }, 300);
+  const xo = new URLSearchParams(location.search).get('xo');
+  if (xo) {
+    const f = document.createElement('iframe');
+    f.src = xo;
+    document.body.appendChild(f);
+  }
+</script>
+</body>
+</html>

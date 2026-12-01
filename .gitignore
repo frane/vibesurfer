@@ -6,6 +6,7 @@
 /target-linux
 /.claude
 /.agented
+/engine/node_modules
 
 # Editor swap files
 *.swp
