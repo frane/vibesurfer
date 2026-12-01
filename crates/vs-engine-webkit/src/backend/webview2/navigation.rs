@@ -6,7 +6,8 @@ use std::rc::Rc;
 use std::sync::mpsc;
 
 use webview2_com::Microsoft::Web::WebView2::Win32::{
-    ICoreWebView2, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+    ICoreWebView2, ICoreWebView2NavigationCompletedEventArgs2, COREWEBVIEW2_WEB_ERROR_STATUS,
+    COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
 };
 use webview2_com::{ContentLoadingEventHandler, NavigationCompletedEventHandler};
 use windows::core::{Interface, HSTRING, PCWSTR};
@@ -34,7 +35,14 @@ pub(super) fn navigate_and_wait(
             if let Some(a) = args {
                 let mut ok = windows::core::BOOL::default();
                 let _ = unsafe { a.IsSuccess(&raw mut ok) };
-                if !ok.as_bool() {
+                // WebView2 counts an HTTP error page (a 404) and a response
+                // that became a download as unsuccessful. A navigation that
+                // got a response loaded what the server sent: not a failure.
+                let mut http = 0i32;
+                if let Ok(a2) = a.cast::<ICoreWebView2NavigationCompletedEventArgs2>() {
+                    let _ = unsafe { a2.HttpStatusCode(&raw mut http) };
+                }
+                if !ok.as_bool() && http == 0 {
                     let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
                     let _ = unsafe { a.WebErrorStatus(&raw mut status) };
                     outcome.set(Some(status.0));
@@ -86,8 +94,13 @@ pub(super) fn navigate_and_wait(
     waited?;
     // A navigation replaced by another one is cancelled, not failed.
     match outcome.get() {
-        Some(status) if !downloaded.get() && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED.0 => {
-            Err(EngineError::Other(format!("navigation failed: web error status {status}")))
+        Some(status)
+            if !downloaded.get()
+                && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED.0 =>
+        {
+            Err(EngineError::Other(format!(
+                "navigation failed: web error status {status}"
+            )))
         }
         _ => Ok(()),
     }
