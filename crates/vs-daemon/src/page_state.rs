@@ -45,6 +45,8 @@ pub struct PageState {
     /// Document-start scripts added with `vs_init_script`, in order.
     /// Replayed when a dormant page's web view is rebuilt.
     pub init_scripts: Vec<String>,
+    /// `vs_emulate --page` media features, over the session's.
+    pub media: serde_json::Map<String, serde_json::Value>,
 }
 
 impl PageState {
@@ -61,6 +63,7 @@ impl PageState {
             last_touched: std::time::Instant::now(),
             mutate_lock: Arc::new(Mutex::new(())),
             init_scripts: Vec::new(),
+            media: serde_json::Map::new(),
         }
     }
 
@@ -79,6 +82,7 @@ impl PageState {
             last_touched: std::time::Instant::now(),
             mutate_lock: Arc::new(Mutex::new(())),
             init_scripts: Vec::new(),
+            media: serde_json::Map::new(),
         }
     }
 

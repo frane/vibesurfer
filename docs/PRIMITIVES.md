@@ -477,12 +477,17 @@ JSON object; each call merges into what the session has.
 | `offline` | `navigator.onLine`; every request fails |
 | `extraHTTPHeaders` | set on every request |
 | `httpCredentials` | `Authorization: Basic` to `origin` (or every origin) |
+| `colorScheme`, `reducedMotion`, `forcedColors`, `contrast`, `media` | `matchMedia` and the page's readable `@media` rules |
+
+`--page=<id>` sets the media features for one page, over the session's
+(`page.emulateMedia`); it takes no other field.
 
 The first six are set before the session opens pages, as Playwright
 fixes them at context creation (`BAD_REQUEST` after). The page side runs
 at the start of every document, the open ones included; the request side
 is done by the proxy, so every field but `timezoneId`, `hasTouch`,
-`geolocation` and `permissions` needs an `--intercept` session. An offline request appears on the stream as `req`
+`geolocation`, `permissions` and the media features needs an
+`--intercept` session. An offline request appears on the stream as `req`
 then `fail net::ERR_INTERNET_DISCONNECTED`. Flag `emulate` in `vs_status`.
 
 ---

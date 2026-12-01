@@ -68,7 +68,11 @@ pub(super) fn handle_emulate(daemon: &Daemon, req: &Request) -> String {
             vec!["vs_emulate: <base64 JSON object>".into()],
         );
     };
-    match daemon.emulate(&session, &cfg) {
+    let applied = match flag_value(req, "page") {
+        Some(page) => daemon.emulate_page(&session, &page, &cfg),
+        None => daemon.emulate(&session, &cfg),
+    };
+    match applied {
         Ok(()) => ResponseHead::ok(StateToken::ZERO).encode(),
         Err(e) => format_daemon_error(&e),
     }

@@ -608,8 +608,14 @@ pub enum Command {
     /// them (JSON): userAgent, locale, timezoneId, hasTouch,
     /// javaScriptEnabled and bypassCSP before the first page;
     /// geolocation, permissions, offline, extraHTTPHeaders and
-    /// httpCredentials any time. For client libraries (testsurfer).
-    Emulate { options: String },
+    /// httpCredentials any time; colorScheme, reducedMotion,
+    /// forcedColors, contrast and media for the session, or for one page
+    /// with `--page`. For client libraries (testsurfer).
+    Emulate {
+        options: String,
+        #[arg(long)]
+        page: Option<String>,
+    },
     /// Record a page to an H.264 MP4 (real-time openh264, plays
     /// everywhere). `start` spawns a background capture at `--fps`;
     /// `stop` flushes and writes the file. Both print the output path.

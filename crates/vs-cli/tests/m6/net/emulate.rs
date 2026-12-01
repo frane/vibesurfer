@@ -64,6 +64,33 @@ fn cell_emulate_sets_page_and_request_options() {
         assert!(text.contains("accept-language: de-de"), "{text}");
         assert!(text.contains("x-lab: ctx"), "{text}");
 
+        // Media features, for the session, then over it for one page.
+        let dark = "String(matchMedia('(prefers-color-scheme: dark)').matches)";
+        assert_ok(
+            "dark",
+            &sv(&ctx, &s, &["emulate", r#"{"colorScheme":"dark"}"#]),
+        );
+        assert_eq!(eval(&ctx, &s, &page, dark), "true");
+        assert_ok(
+            "page light",
+            &sv(
+                &ctx,
+                &s,
+                &["emulate", r#"{"colorScheme":"light"}"#, "--page", &page],
+            ),
+        );
+        assert_eq!(eval(&ctx, &s, &page, dark), "false");
+        let r = sv(
+            &ctx,
+            &s,
+            &["emulate", r#"{"offline":true}"#, "--page", &page],
+        );
+        assert!(
+            r.stdout.contains("BAD_REQUEST"),
+            "--page takes media only: {}",
+            r.stdout
+        );
+
         // Fixed options wait for the next context.
         let r = sv(&ctx, &s, &["emulate", r#"{"locale":"fr-FR"}"#]);
         assert!(

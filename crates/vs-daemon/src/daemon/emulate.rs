@@ -17,6 +17,7 @@ use crate::error::{DaemonError, Result};
 use crate::net::emulate::{Credentials, NetEmulation};
 
 const EMULATION_JS: &str = include_str!("emulation.js");
+const MEDIA_JS: &str = include_str!("media.js");
 
 /// Fields a context fixes at creation: only before the session has pages.
 const FIXED: &[&str] = &[
@@ -59,27 +60,55 @@ const KNOWN: &[&str] = &[
     "offline",
     "extraHTTPHeaders",
     "httpCredentials",
+    "colorScheme",
+    "reducedMotion",
+    "forcedColors",
+    "contrast",
+    "media",
+];
+/// Media features (`page.emulateMedia`): also per page, with `--page`.
+const MEDIA: &[&str] = &[
+    "colorScheme",
+    "reducedMotion",
+    "forcedColors",
+    "contrast",
+    "media",
 ];
 
 fn bad(msg: impl Into<String>) -> DaemonError {
     DaemonError::BadRequest(format!("vs_emulate: {}", msg.into()))
 }
 
-/// The page script for `cfg`'s page fields, or `None` when it has none.
-fn page_script(cfg: &Map<String, Value>) -> Option<String> {
-    let part: Map<String, Value> = cfg
-        .iter()
-        .filter(|(k, _)| PAGE.contains(&k.as_str()))
+fn only(cfg: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
+    cfg.iter()
+        .filter(|(k, _)| keys.contains(&k.as_str()))
         .map(|(k, v)| (k.clone(), v.clone()))
-        .collect();
-    // Without the header comment: `eval_js` runs a script as `return <it>`,
-    // and a comment line there would end the statement.
-    let body = EMULATION_JS
+        .collect()
+}
+
+/// `(<script>)(<cfg>)`, without the script's header comment: `eval_js`
+/// runs a script as `return <it>`, and a comment line there would end
+/// the statement.
+fn call(script: &str, cfg: Map<String, Value>) -> String {
+    let body = script
         .lines()
         .skip_while(|l| l.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    (!part.is_empty()).then(|| format!("{}({})", body.trim_end(), Value::Object(part)))
+    format!("{}({})", body.trim_end(), Value::Object(cfg))
+}
+
+/// The page script for `cfg`'s page fields, or `None` when it has none.
+fn page_script(cfg: &Map<String, Value>) -> Option<String> {
+    let part = only(cfg, PAGE);
+    (!part.is_empty()).then(|| call(EMULATION_JS, part))
+}
+
+/// The media script for the merged media features, when `cfg` changes any.
+fn media_script(cfg: &Map<String, Value>, merged: &Map<String, Value>) -> Option<String> {
+    cfg.keys()
+        .any(|k| MEDIA.contains(&k.as_str()))
+        .then(|| call(MEDIA_JS, only(merged, MEDIA)))
 }
 
 impl SessionState {
@@ -139,8 +168,7 @@ impl Daemon {
             if let Some(k) = cfg.keys().find(|k| !KNOWN.contains(&k.as_str())) {
                 return Err(bad(format!("unknown option {k}")));
             }
-            let script = page_script(cfg);
-            let pages: Vec<PageHandle> = {
+            let (scripts, pages): (Vec<String>, Vec<PageHandle>) = {
                 let mut sessions = self.inner.sessions.lock().expect("poisoned");
                 let s = sessions.get_mut(session_id).ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
                 if let Some(k) = cfg.keys().find(|k| FIXED.contains(&k.as_str())) {
@@ -159,25 +187,80 @@ impl Daemon {
                     let e = s.net_emulation();
                     s.running_net(self)?.set_emulation(e);
                 }
-                let Some(script) = &script else { return Ok(()) };
-                s.emulation_scripts.push(script.clone());
-                s.pages
+                let scripts: Vec<String> = page_script(cfg).into_iter().chain(media_script(cfg, &s.emulation)).collect();
+                if scripts.is_empty() {
+                    return Ok(());
+                }
+                s.emulation_scripts.extend(scripts.iter().cloned());
+                let pages = s
+                    .pages
                     .values_mut()
                     .filter_map(|p| {
-                        p.init_scripts.push(script.clone());
+                        p.init_scripts.extend(scripts.iter().cloned());
                         p.engine_handle
                     })
-                    .collect()
+                    .collect();
+                (scripts, pages)
             };
-            if let Some(script) = &script {
-                for handle in pages {
-                    self.inner.engine.add_init_script(handle, script)?;
-                    // The document open now too.
-                    let _ = self.inner.engine.eval_js(handle, script);
-                }
-            }
-            Ok(())
+            self.install(&pages, &scripts)
         })
+    }
+
+    /// `page.emulateMedia`: media features for one page, over the session's.
+    pub fn emulate_page(
+        &self,
+        session_id: &str,
+        page_id: &str,
+        cfg: &Map<String, Value>,
+    ) -> Result<()> {
+        let ctx = AuditCtx::new("vs_emulate", session_id)
+            .with_page(page_id)
+            .with_args(
+                Value::Object(cfg.clone()).to_string(),
+                crate::tokens::args_hash(
+                    "vs_emulate",
+                    &[page_id.to_string(), Value::Object(cfg.clone()).to_string()],
+                ),
+            );
+        self.audit_call(ctx, |_ctx| {
+            if let Some(k) = cfg.keys().find(|k| !MEDIA.contains(&k.as_str())) {
+                return Err(bad(format!(
+                    "{k} is a context option; --page takes media features"
+                )));
+            }
+            let (script, handle) = {
+                let mut sessions = self.inner.sessions.lock().expect("poisoned");
+                let s = sessions
+                    .get_mut(session_id)
+                    .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
+                let mut merged = only(&s.emulation, MEDIA);
+                let p = s
+                    .pages
+                    .get_mut(page_id)
+                    .ok_or_else(|| DaemonError::UnknownPage(page_id.to_string()))?;
+                for (k, v) in cfg {
+                    p.media.insert(k.clone(), v.clone());
+                }
+                merged.extend(p.media.clone());
+                let Some(script) = media_script(cfg, &merged) else {
+                    return Ok(());
+                };
+                p.init_scripts.push(script.clone());
+                (script, p.engine_handle)
+            };
+            self.install(&handle.into_iter().collect::<Vec<_>>(), &[script])
+        })
+    }
+
+    /// Add `scripts` to later documents of `pages` and run them in the open ones.
+    fn install(&self, pages: &[PageHandle], scripts: &[String]) -> Result<()> {
+        for &handle in pages {
+            for script in scripts {
+                self.inner.engine.add_init_script(handle, script)?;
+                let _ = self.inner.engine.eval_js(handle, script);
+            }
+        }
+        Ok(())
     }
 
     /// The scripts a new page of the session runs at its first
