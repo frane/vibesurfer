@@ -3261,6 +3261,7 @@ dependencies = [
  "anyhow",
  "base64 0.22.1",
  "clap",
+ "flate2",
  "glib",
  "gtk4",
  "image",

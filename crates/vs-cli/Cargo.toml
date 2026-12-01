@@ -63,6 +63,8 @@ windows = { version = "0.62", features = [
 rcgen = { version = "0.14.7", default-features = false, features = ["ring", "pem"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tempfile = "3"
+# Reads the trace zip in the trace cell.
+flate2 = "1"
 # Local HTTP fixture server for integration tests against real WebKit
 # backends. tiny_http is single-dep (ascii), blocking, ~1400 LOC; the
 # fixture server module needs random-port bind, basic routing, status

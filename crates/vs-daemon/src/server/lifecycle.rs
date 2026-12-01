@@ -78,6 +78,52 @@ pub(super) fn handle_emulate(daemon: &Daemon, req: &Request) -> String {
     }
 }
 
+/// `vs_trace start [--screenshots] [--title=T] | stop <path> | group <name> | group-end`
+/// (see `daemon::trace`).
+pub(super) fn handle_trace(daemon: &Daemon, req: &Request) -> String {
+    let session = match require_session(req) {
+        Ok(s) => s,
+        Err(msg) => return format_error(ErrorCode::BadRequest, vec![msg]),
+    };
+    let done = match req.args.first().map(String::as_str) {
+        Some("start") => daemon.trace_start(
+            &session,
+            req.flags.contains_key("screenshots"),
+            flag_value(req, "title").as_deref(),
+        ),
+        Some("stop") => match req.args.get(1) {
+            Some(p) => daemon.trace_stop(&session, std::path::Path::new(p)),
+            None => {
+                return format_error(
+                    ErrorCode::BadRequest,
+                    vec!["vs_trace stop: missing path".into()],
+                )
+            }
+        },
+        Some("group") => {
+            daemon.trace_group(
+                &session,
+                Some(req.args.get(1).map_or("group", String::as_str)),
+            );
+            Ok(())
+        }
+        Some("group-end") => {
+            daemon.trace_group(&session, None);
+            Ok(())
+        }
+        _ => {
+            return format_error(
+                ErrorCode::BadRequest,
+                vec!["vs_trace: start|stop <path>|group <name>|group-end".into()],
+            )
+        }
+    };
+    match done {
+        Ok(()) => ResponseHead::ok(StateToken::ZERO).encode(),
+        Err(e) => format_daemon_error(&e),
+    }
+}
+
 /// `vs_clock <base64 JSON op> [--page=<id>]` (see `daemon::clock`).
 pub(super) fn handle_clock(daemon: &Daemon, req: &Request) -> String {
     use base64::Engine as _;

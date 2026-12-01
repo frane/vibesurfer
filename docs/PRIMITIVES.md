@@ -560,6 +560,20 @@ unmentioned nodes ignored. The match is retried until it holds or
 `--timeout` passes. Body: `found 0|1`, `match 0|1` (with `--expect`),
 `text <base64>`. Flag `aria`.
 
+## 19h. `vs_trace start|stop|group|group-end`: Playwright traces
+
+`start [--screenshots] [--title=T]` traces the session: each action
+primitive (`vs_locate`, `vs_goto`, `vs_open`, `vs_close`, `vs_act`,
+pointer and keyboard input, `vs_viewport`, `vs_drop`) becomes a
+`before`/`after` event pair named as Playwright names the call (a
+located click is `click`), followed by a viewport screenshot with
+`--screenshots`; the proxy keeps the session's exchanges.
+`stop <path>` writes the zip Playwright's trace viewer opens:
+`trace.trace` (events, one JSON object per line), `trace.network`
+(`resource-snapshot` lines, HAR entries) and `resources/` (the
+screenshots). `group <name>` and `group-end` nest the calls between
+them. Clients record nothing themselves. Flag `trace`.
+
 ---
 
 ## M5.5 amendments

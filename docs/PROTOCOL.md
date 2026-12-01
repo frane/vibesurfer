@@ -265,7 +265,7 @@ daemon	version=<x.y.z>	proto=<n>	flags=<csv>
   `locate` (`vs_engine` and `vs_locate`, see PRIMITIVES.md 19c),
   `events` (`vs_events`, 19b), `emulate` (`vs_emulate`, 19d),
   `request` (`vs_request`, 19e), `clock` (`vs_clock`, 19f), `aria`
-  (`vs_aria`, 19g) and `har` (`vs_net_har`).
+  (`vs_aria`, 19g), `har` (`vs_net_har`) and `trace` (`vs_trace`, 19h).
   Clients read this line instead of pinning a hardcoded daemon version.
 
 Compatibility within `proto=1` is guaranteed: new daemons may add flags

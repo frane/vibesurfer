@@ -40,6 +40,7 @@ mod memory;
 mod net;
 mod pointer;
 mod request;
+mod trace;
 mod visual;
 mod wait;
 mod webentry;

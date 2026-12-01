@@ -740,6 +740,26 @@ impl Command {
                 }
                 r
             }
+            Self::Trace {
+                op,
+                arg,
+                screenshots,
+                title,
+            } => {
+                let mut r = Request::new("vs_trace")
+                    .arg(op.clone())
+                    .flag_value("session", require_session(session_id)?);
+                if let Some(a) = arg {
+                    r = r.arg(a.clone());
+                }
+                if *screenshots {
+                    r = r.flag("screenshots");
+                }
+                if let Some(t) = title {
+                    r = r.flag_value("title", t.clone());
+                }
+                r
+            }
             Self::Clock { op, page } => {
                 use base64::Engine as _;
                 let mut r = Request::new("vs_clock")

@@ -147,6 +147,8 @@ pub struct SessionNet {
     har_record: Mutex<Option<har::HarRecorder>>,
     /// `vs_net_har replay`: HAR files answering requests, newest first.
     har_replay: Mutex<Vec<har::HarReplay>>,
+    /// `vs_trace`: exchanges for the trace's network file.
+    trace_record: Mutex<Option<har::HarRecorder>>,
 }
 
 impl SessionNet {
@@ -190,10 +192,30 @@ impl SessionNet {
             .find_map(|r| r.answer(req))
     }
 
-    fn har_with(&self, f: impl FnOnce(&mut har::HarRecorder)) {
+    /// Hand an exchange event to the recorders running: the HAR, and a trace's network.
+    fn har_with(&self, f: impl Fn(&mut har::HarRecorder)) {
         if let Some(r) = self.har_record.lock().expect("poisoned").as_mut() {
             f(r);
         }
+        if let Some(r) = self.trace_record.lock().expect("poisoned").as_mut() {
+            f(r);
+        }
+    }
+
+    /// Start keeping exchanges for a trace (`vs_trace`).
+    pub(crate) fn trace_network_start(&self) {
+        let rec = har::HarRecorder::new(std::path::PathBuf::new(), Some(har::Content::Omit), None);
+        *self.trace_record.lock().expect("poisoned") = Some(rec);
+    }
+
+    /// The trace's exchanges as HAR entries; stops keeping them.
+    pub(crate) fn trace_network_stop(&self) -> Vec<serde_json::Value> {
+        self.trace_record
+            .lock()
+            .expect("poisoned")
+            .take()
+            .map(|r| r.entries().0)
+            .unwrap_or_default()
     }
 
     /// Stop (or resume) checking upstream certificates.
@@ -217,6 +239,7 @@ impl SessionNet {
             emulation: Mutex::new(emulate::NetEmulation::default()),
             har_record: Mutex::new(None),
             har_replay: Mutex::new(Vec::new()),
+            trace_record: Mutex::new(None),
             next_id: AtomicU64::new(1),
             route: AtomicBool::new(false),
             closed: AtomicBool::new(false),

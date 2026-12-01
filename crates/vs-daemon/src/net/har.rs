@@ -212,16 +212,23 @@ impl HarRecorder {
         })
     }
 
-    /// Write the HAR (or the zip with it and the bodies). Returns the path.
-    pub fn save(&self) -> std::io::Result<PathBuf> {
+    /// The entries so far, with the attached bodies they name.
+    #[must_use]
+    pub fn entries(&self) -> (Vec<Value>, Vec<(String, Vec<u8>)>) {
         let mut files = Vec::new();
-        let entries: Vec<Value> = self
+        let entries = self
             .order
             .iter()
             .filter_map(|id| self.pending.get(id))
             .filter(|p| p.done || p.response.is_some())
             .map(|p| self.entry(p, &mut files))
             .collect();
+        (entries, files)
+    }
+
+    /// Write the HAR (or the zip with it and the bodies). Returns the path.
+    pub fn save(&self) -> std::io::Result<PathBuf> {
+        let (entries, mut files) = self.entries();
         let har = json!({ "log": { "version": "1.2", "creator": { "name": "vibesurfer", "version": env!("CARGO_PKG_VERSION") }, "pages": [], "entries": entries } });
         let text = serde_json::to_vec_pretty(&har).map_err(std::io::Error::other)?;
         if let Some(dir) = self.path.parent() {

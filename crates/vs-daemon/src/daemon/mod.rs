@@ -36,6 +36,7 @@ pub(crate) mod reaper;
 mod record;
 pub(crate) mod request;
 mod store_ops;
+mod trace;
 pub mod webentry;
 
 use std::collections::HashMap;
@@ -130,6 +131,8 @@ pub(crate) struct Inner {
     pub(crate) mitm: Mutex<Option<Arc<crate::net::Mitm>>>,
     /// `vs_request --jar` cookie jars, by name (`request.newContext`).
     pub(crate) api_jars: Mutex<HashMap<String, Vec<vs_engine_webkit::CookieData>>>,
+    /// `vs_trace`: the sessions tracing (see `daemon::trace`).
+    pub(crate) traces: Mutex<HashMap<String, trace::Trace>>,
     /// Popup events the engine has raised and the daemon has handled;
     /// see `daemon::popups`.
     pub(crate) popups: popups::Counters,
@@ -155,6 +158,7 @@ impl Daemon {
                 intercept_ca_dir: None,
                 mitm: Mutex::new(None),
                 api_jars: Mutex::new(HashMap::new()),
+                traces: Mutex::new(HashMap::new()),
                 popups: popups::Counters::default(),
             }),
         }
@@ -232,8 +236,14 @@ impl Daemon {
         F: FnOnce(&mut AuditCtx) -> Result<R>,
     {
         let started = Instant::now();
+        let call = self.trace_before(&ctx);
         let result = f(&mut ctx);
         let error_code = result.as_ref().err().map(|e| e.wire().0.to_string());
+        self.trace_after(
+            call,
+            &ctx,
+            result.as_ref().err().map(ToString::to_string).as_deref(),
+        );
         self.audit_from_ctx(&ctx, started.elapsed(), error_code)?;
         result
     }
