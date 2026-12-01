@@ -504,7 +504,8 @@ mod tests {
         // read the local tty; vs_pending_url is the agent half), daemon
         // plumbing, and flow, which batches CLI calls that MCP makes one
         // tool call each. prompt-scan over MCP is vs_watch plus
-        // vs_prompt_confirm.
+        // vs_prompt_confirm. engine and locate serve test libraries
+        // (Playwright-style locators); agents address elements by ref.
         let not_tools = [
             "pending",
             "socket",
@@ -513,6 +514,8 @@ mod tests {
             "flow",
             "prompt-scan",
             "help",
+            "engine",
+            "locate",
         ];
         // One tool for a command with subcommands.
         let renamed = [("record", "vs_record_start")];
