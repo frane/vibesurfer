@@ -13,7 +13,8 @@
  *   not:  the assertion is negated
  *
  * Sample: { pass, found, missingOk, r: the value read, n: matches,
- *           p: preview of the element }
+ *           p: preview of the element, m: per item of a list test,
+ *           whether it matched }
  */
 
 import { N } from './basics.ts';
@@ -102,7 +103,11 @@ export function expectSample(els, a, ONE, OPS) {
   if (read.many) {
     const v = OPS[read.op](els, read.args || {});
     const p = els.length === 1 ? preview(els[0]) : undefined;
-    return finish({ pass: !!test(v, a.test), found: true, r: v, n: els.length, p });
+    const s = { pass: !!test(v, a.test), found: true, r: v, n: els.length, p };
+    // A list matched item by item: which items matched, for the diff a
+    // failure prints (a client cannot test a JavaScript pattern itself).
+    if (a.test.t === 'texts' && Array.isArray(v)) s.m = v.map((x, i) => i < a.test.e.length && textMatch(x, a.test.e[i], { ...a.test, substring: false, normalize: true }));
+    return finish(s);
   }
   // Visibility reads a missing element as hidden.
   if (read.op === 'visible') {

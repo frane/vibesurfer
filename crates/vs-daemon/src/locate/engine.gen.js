@@ -1527,7 +1527,9 @@ var __tseEngine = (() => {
     if (read.many) {
       const v2 = OPS2[read.op](els, read.args || {});
       const p2 = els.length === 1 ? preview(els[0]) : void 0;
-      return finish({ pass: !!test(v2, a.test), found: true, r: v2, n: els.length, p: p2 });
+      const s = { pass: !!test(v2, a.test), found: true, r: v2, n: els.length, p: p2 };
+      if (a.test.t === "texts" && Array.isArray(v2)) s.m = v2.map((x, i) => i < a.test.e.length && textMatch(x, a.test.e[i], { ...a.test, substring: false, normalize: true }));
+      return finish(s);
     }
     if (read.op === "visible") {
       if (els.length > 1) return { $strict: els.slice(0, 10).map((e) => `${preview(e)} aka ${aka(e)}`), n: els.length };
