@@ -676,6 +676,12 @@ impl Command {
                 .arg(request.clone())
                 .flag_value("session", require_session(session_id)?)
                 .flag_value("timeout", timeout.to_string()),
+            Self::Emulate { options } => {
+                use base64::Engine as _;
+                Request::new("vs_emulate")
+                    .arg(base64::engine::general_purpose::STANDARD.encode(options))
+                    .flag_value("session", require_session(session_id)?)
+            }
             Self::Serve { .. } => {
                 anyhow::bail!("vs_serve is local; route via main, not the wire dispatcher");
             }

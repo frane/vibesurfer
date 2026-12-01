@@ -188,18 +188,23 @@ impl Daemon {
             self.require_session(session_id)?;
 
             let store = self.data_store_for(session_id)?;
-            // The page shims must run at the first document's start, so
-            // an events page opens blank, gets them, then loads.
-            let events = self.session_has_events(session_id);
-            let engine_handle = self
-                .inner
-                .engine
-                .open(if events { "about:blank" } else { url }, &store)?;
+            // The page shims and the emulation must run at the first
+            // document's start, so such a page opens blank, gets them,
+            // then loads.
+            let scripts = self.start_scripts(session_id);
+            let engine_handle = self.inner.engine.open(
+                if scripts.is_empty() {
+                    url
+                } else {
+                    "about:blank"
+                },
+                &store,
+            )?;
             self.apply_popups(session_id, engine_handle);
-            if events {
-                self.inner
-                    .engine
-                    .add_init_script(engine_handle, crate::locate::SHIMS_JS)?;
+            if !scripts.is_empty() {
+                for s in &scripts {
+                    self.inner.engine.add_init_script(engine_handle, s)?;
+                }
                 if url != "about:blank" {
                     self.inner.engine.navigate(engine_handle, url)?;
                 }
@@ -216,10 +221,8 @@ impl Daemon {
             ctx.after_token = Some(token);
 
             let mut page = PageState::new(page_id.clone(), url_owned.clone(), engine_handle);
-            if events {
-                // A web view rebuilt after the reaper closed it gets them again.
-                page.init_scripts.push(crate::locate::SHIMS_JS.to_string());
-            }
+            // A web view rebuilt after the reaper closed it gets them again.
+            page.init_scripts = scripts;
             page.last_tree = Some(tree.clone());
             page.last_token = Some(token);
             page.force_full = true;

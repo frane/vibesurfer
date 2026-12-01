@@ -85,9 +85,15 @@ pub fn run_stop(paths: &DaemonPaths) -> Result<()> {
             r.map_err(|e| anyhow::anyhow!("TerminateProcess({pid}): {e}"))?;
         }
     }
+    // Gone means the process too: until it exits it holds the instance
+    // lock, and a daemon started meanwhile would give way to it.
     let socket = paths.socket();
+    #[cfg(unix)]
+    let alive = || unsafe { libc::kill(pid, 0) } == 0;
+    #[cfg(windows)]
+    let alive = || false;
     for _ in 0..50 {
-        if !socket.exists() {
+        if !socket.exists() && !alive() {
             eprintln!("daemon stopped (pid {pid})");
             return Ok(());
         }

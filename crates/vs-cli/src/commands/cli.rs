@@ -604,6 +604,12 @@ pub enum Command {
         #[arg(long, default_value_t = 30_000)]
         timeout: u64,
     },
+    /// Context options for the session, as Playwright's newContext takes
+    /// them (JSON): userAgent, locale, timezoneId, hasTouch,
+    /// javaScriptEnabled and bypassCSP before the first page;
+    /// geolocation, permissions, offline, extraHTTPHeaders and
+    /// httpCredentials any time. For client libraries (testsurfer).
+    Emulate { options: String },
     /// Record a page to an H.264 MP4 (real-time openh264, plays
     /// everywhere). `start` spawns a background capture at `--fps`;
     /// `stop` flushes and writes the file. Both print the output path.

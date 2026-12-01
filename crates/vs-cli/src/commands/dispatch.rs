@@ -80,7 +80,14 @@ pub fn connect(cli: &Cli, paths: &Paths) -> Result<Client> {
         let extra_refs: Vec<&str> = extra.iter().map(String::as_str).collect();
         let log = paths.daemon_log();
         let mut daemon = spawn::spawn_daemon(&extra_refs, &log)?;
-        spawn::wait_for_socket(&socket, &mut daemon, &log, spawn::START_BUDGET)?;
+        let mut respawn = || spawn::spawn_daemon(&extra_refs, &log);
+        spawn::wait_for_socket(
+            &socket,
+            &mut daemon,
+            &log,
+            spawn::START_BUDGET,
+            &mut respawn,
+        )?;
     }
     Client::connect(&socket)
 }

@@ -261,8 +261,9 @@ daemon	version=<x.y.z>	proto=<n>	flags=<csv>
   may switch on when present. Current flags: `actDeltas` (writes return
   the post-write tree delta inline, see below), `clickVia` (robotic
   ref-click fast path), `wheel`, `cookies`, `clickOptions`, `zoom`,
-  `webm`, `drop` (the 0.2.19 input and recording primitives) and
-  `locate` (`vs_engine` and `vs_locate`, see PRIMITIVES.md 19c).
+  `webm`, `drop` (the 0.2.19 input and recording primitives),
+  `locate` (`vs_engine` and `vs_locate`, see PRIMITIVES.md 19c),
+  `events` (`vs_events`, 19b) and `emulate` (`vs_emulate`, 19d).
   Clients read this line instead of pinning a hardcoded daemon version.
 
 Compatibility within `proto=1` is guaranteed: new daemons may add flags

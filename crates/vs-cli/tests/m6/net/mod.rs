@@ -15,6 +15,7 @@ use base64::Engine as _;
 use crate::support::hit_server::HitServer;
 use crate::support::{assert_err, assert_ok, body_first, each_available_backend, TestContext};
 
+mod emulate;
 mod events;
 mod harness;
 mod popups;

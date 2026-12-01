@@ -12,17 +12,17 @@ use super::{Decision, Mitm, Overrides, SessionNet};
 
 /// What an aborted request gets on the wire (see `proxy::abort`).
 const ABORTED: &[u8] = if cfg!(target_os = "macos") {
-    b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n"
+    super::proxy::ABORT_REDIRECT
 } else {
     b""
 };
 
 /// An aborted request as the test clients read it: nothing, or the
-/// macOS abort response (status 502, empty close-delimited body).
+/// macOS abort redirect (307, empty body).
 fn was_aborted(got: Option<(u16, String)>) -> bool {
     match got {
         None => true,
-        Some((502, body)) => cfg!(target_os = "macos") && body.is_empty(),
+        Some((307, body)) => cfg!(target_os = "macos") && body.is_empty(),
         Some(_) => false,
     }
 }

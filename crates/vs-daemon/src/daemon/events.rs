@@ -38,15 +38,6 @@ const DOWNLOAD_EVERY: u64 = 7;
 const TAKE: &str = "JSON.stringify(window.__ts && window.__ts.take ? window.__ts.take() : null)";
 
 impl Daemon {
-    pub(crate) fn session_has_events(&self, session_id: &str) -> bool {
-        self.inner
-            .sessions
-            .lock()
-            .expect("poisoned")
-            .get(session_id)
-            .is_some_and(|s| s.events)
-    }
-
     /// Turn page events on or off for an intercepting session. On
     /// installs the shims in its open pages and every later one.
     pub fn set_events(&self, session_id: &str, on: bool) -> Result<()> {

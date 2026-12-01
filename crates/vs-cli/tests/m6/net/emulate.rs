@@ -1,0 +1,97 @@
+//! `vs emulate`: context options as session options. The page sees the
+//! user agent, locale and time zone from its first script on; the proxy
+//! sends the headers itself and fails requests while offline.
+
+use crate::support::{assert_ok, body_first, each_available_backend, TestContext};
+
+use super::harness::{purl, sv};
+
+/// The value of `expr` in the page (awaited when it is a promise).
+fn eval(ctx: &TestContext, s: &str, page: &str, expr: &str) -> String {
+    let r = sv(ctx, s, &["engine", page, expr]);
+    assert_ok(expr, &r);
+    let json = r
+        .stdout
+        .lines()
+        .find_map(|l| l.strip_prefix("result="))
+        .unwrap_or_else(|| panic!("no result for {expr}: {}", r.stdout));
+    let reply: serde_json::Value = serde_json::from_str(json).expect("a JSON reply");
+    match &reply["v"] {
+        serde_json::Value::String(s) => s.clone(),
+        v => v.to_string(),
+    }
+}
+
+#[test]
+fn cell_emulate_sets_page_and_request_options() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open", "--intercept"]);
+        assert_ok("session-open --intercept", &r);
+        let s = body_first(&r);
+        let r = sv(
+            &ctx,
+            &s,
+            &[
+                "emulate",
+                r#"{"userAgent":"LabAgent/1.0","locale":"de-DE","timezoneId":"Asia/Tokyo","extraHTTPHeaders":{"X-Lab":"ctx"}}"#,
+            ],
+        );
+        assert_ok("emulate", &r);
+        let r = sv(&ctx, &s, &["open", &purl(&ctx, "/echo-headers")]);
+        assert_ok("open", &r);
+        let page = body_first(&r);
+
+        // The page side, from the first document on.
+        assert_eq!(eval(&ctx, &s, &page, "navigator.userAgent"), "LabAgent/1.0");
+        assert_eq!(eval(&ctx, &s, &page, "navigator.language"), "de-DE");
+        assert_eq!(
+            eval(&ctx, &s, &page, "(1234.5).toLocaleString()"),
+            "1.234,5"
+        );
+        assert_eq!(
+            eval(
+                &ctx,
+                &s,
+                &page,
+                "String(new Date(Date.UTC(2024, 0, 1)).getHours())"
+            ),
+            "9"
+        );
+        // The request side: the document's own request carried the headers.
+        let text = eval(&ctx, &s, &page, "document.body.innerText").to_ascii_lowercase();
+        assert!(text.contains("user-agent: labagent/1.0"), "{text}");
+        assert!(text.contains("accept-language: de-de"), "{text}");
+        assert!(text.contains("x-lab: ctx"), "{text}");
+
+        // Fixed options wait for the next context.
+        let r = sv(&ctx, &s, &["emulate", r#"{"locale":"fr-FR"}"#]);
+        assert!(
+            r.stdout.contains("BAD_REQUEST"),
+            "locale after the first page: {}",
+            r.stdout
+        );
+
+        // Offline: navigator.onLine and a failing fetch, then back.
+        let r = sv(&ctx, &s, &["emulate", r#"{"offline":true}"#]);
+        assert_ok("offline", &r);
+        assert_eq!(eval(&ctx, &s, &page, "String(navigator.onLine)"), "false");
+        let probe = "new Promise(r => fetch('/echo-headers?' + Math.random(), { cache: 'no-store' }).then(() => r('ok'), () => r('failed')))";
+        // Same origin: the fetch rejects (no response head reaches it).
+        assert_eq!(eval(&ctx, &s, &page, probe), "failed");
+        let r = sv(
+            &ctx,
+            &s,
+            &["goto", &page, &purl(&ctx, "/echo-headers?offline")],
+        );
+        assert!(
+            !r.stdout.starts_with('@'),
+            "an offline navigation fails: {}",
+            r.stdout
+        );
+        let r = sv(&ctx, &s, &["emulate", r#"{"offline":false}"#]);
+        assert_ok("online", &r);
+        assert_eq!(eval(&ctx, &s, &page, "String(navigator.onLine)"), "true");
+        assert_eq!(eval(&ctx, &s, &page, probe), "ok");
+    }
+}

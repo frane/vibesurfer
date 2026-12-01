@@ -41,6 +41,10 @@ const LOG_CAP: u64 = 8 * 1024 * 1024;
 /// one does.
 pub const START_BUDGET: Duration = Duration::from_secs(60);
 
+/// How long after losing the instance lock a waiter with no socket
+/// starts another daemon: the lock holder was on its way out.
+const RESPAWN_AFTER: Duration = Duration::from_secs(1);
+
 /// Spawn `vs serve` detached, with its stderr appended to `log` so a
 /// daemon that fails leaves a trace. Inherits no other stdio so the CLI
 /// process is not kept alive by the daemon's pipes.
@@ -78,27 +82,37 @@ fn open_log(log: &Path) -> std::io::Result<File> {
 /// `daemon` is the one we spawned. If it fails, the error says so at
 /// once, with the end of its log, instead of waiting out the budget.
 /// If it exits cleanly, another daemon holds the instance lock, and
-/// this waits for that one's socket.
+/// this waits for that one's socket. That one may be shutting down
+/// (`vs serve --stop` just before), so with no socket a moment after,
+/// `respawn` starts another.
 pub fn wait_for_socket(
     socket: impl AsRef<Path>,
     daemon: &mut Child,
     log: &Path,
     timeout: Duration,
+    respawn: &mut dyn FnMut() -> Result<Child>,
 ) -> Result<()> {
     let socket = socket.as_ref();
     let deadline = Instant::now() + timeout;
+    let mut lost_lock_at: Option<Instant> = None;
     while Instant::now() < deadline {
         if vs_daemon::transport::is_listening(socket) {
             return Ok(());
         }
-        if let Ok(Some(status)) = daemon.try_wait() {
-            if !status.success() {
-                anyhow::bail!(
-                    "the daemon exited ({status}) before listening on {}\n{}",
-                    socket.display(),
-                    log_tail(log)
-                );
+        if lost_lock_at.is_none() {
+            if let Ok(Some(status)) = daemon.try_wait() {
+                if !status.success() {
+                    anyhow::bail!(
+                        "the daemon exited ({status}) before listening on {}\n{}",
+                        socket.display(),
+                        log_tail(log)
+                    );
+                }
+                lost_lock_at = Some(Instant::now());
             }
+        } else if lost_lock_at.is_some_and(|t| t.elapsed() >= RESPAWN_AFTER) {
+            *daemon = respawn()?;
+            lost_lock_at = None;
         }
         std::thread::sleep(Duration::from_millis(50));
     }

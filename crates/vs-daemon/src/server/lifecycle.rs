@@ -46,6 +46,34 @@ pub(super) fn handle_events(daemon: &Daemon, req: &Request) -> String {
     }
 }
 
+/// `vs_emulate <base64 JSON>`: context options for the session (see `daemon::emulate`).
+pub(super) fn handle_emulate(daemon: &Daemon, req: &Request) -> String {
+    use base64::Engine as _;
+    let session = match require_session(req) {
+        Ok(s) => s,
+        Err(msg) => return format_error(ErrorCode::BadRequest, vec![msg]),
+    };
+    let cfg = req
+        .args
+        .first()
+        .and_then(|a| {
+            base64::engine::general_purpose::STANDARD
+                .decode(a.trim())
+                .ok()
+        })
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok());
+    let Some(serde_json::Value::Object(cfg)) = cfg else {
+        return format_error(
+            ErrorCode::BadRequest,
+            vec!["vs_emulate: <base64 JSON object>".into()],
+        );
+    };
+    match daemon.emulate(&session, &cfg) {
+        Ok(()) => ResponseHead::ok(StateToken::ZERO).encode(),
+        Err(e) => format_daemon_error(&e),
+    }
+}
+
 pub(super) fn handle_session_close(daemon: &Daemon, req: &Request) -> String {
     // `--all` / `--idle-for=<dur>` sweep the workspace; a bare id
     // closes one session, as it always has.

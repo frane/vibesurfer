@@ -18,6 +18,7 @@
 //! `https://` URLs. Upstream TLS is verified as usual.
 
 mod classify;
+pub mod emulate;
 pub(crate) mod http;
 mod proxy;
 #[cfg(test)]
@@ -139,9 +140,19 @@ pub struct SessionNet {
     popups_settled: Mutex<Option<Arc<dyn Fn() -> bool + Send + Sync>>>,
     /// Upstream certificates are not checked (`--ignore-https-errors`).
     insecure: AtomicBool,
+    /// What `vs_emulate` does to requests and documents.
+    emulation: Mutex<emulate::NetEmulation>,
 }
 
 impl SessionNet {
+    pub(crate) fn set_emulation(&self, e: emulate::NetEmulation) {
+        *self.emulation.lock().expect("poisoned") = e;
+    }
+
+    fn emulation(&self) -> emulate::NetEmulation {
+        self.emulation.lock().expect("poisoned").clone()
+    }
+
     /// Stop (or resume) checking upstream certificates.
     pub(crate) fn set_insecure(&self, on: bool) {
         self.insecure.store(on, Ordering::Relaxed);
@@ -160,6 +171,7 @@ impl SessionNet {
             port,
             mitm,
             insecure: AtomicBool::new(false),
+            emulation: Mutex::new(emulate::NetEmulation::default()),
             next_id: AtomicU64::new(1),
             route: AtomicBool::new(false),
             closed: AtomicBool::new(false),

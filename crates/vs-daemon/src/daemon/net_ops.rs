@@ -22,6 +22,7 @@ impl SessionState {
             net.set_popups_settled(daemon.popups_settled_fn());
         }
         net.set_insecure(self.ignore_https_errors);
+        net.set_emulation(self.net_emulation());
         self.net = Some(net.clone());
         Ok(net)
     }

@@ -21,6 +21,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::classify::classify;
+use super::emulate::NetEmulation;
 use super::http::{
     self, copy_body, get, parse_http_url, parse_status_line, read_body, read_head, request_framing,
     response_framing, strip_hop_by_hop, write_chunk, write_head, write_last_chunk, Framing, Head,
@@ -223,6 +224,11 @@ fn exchange(
     mut conn: BufReader<Stream>,
     plain_abort: bool,
 ) -> io::Result<()> {
+    // The second half of a macOS abort: silent, so it is one failure.
+    if req.url.starts_with(ABORT_TARGET) {
+        conn.get_mut().kill();
+        return Ok(());
+    }
     if is_sw_report(req) {
         net.ev_service_worker(&req.body);
         let w = conn.get_mut();
@@ -232,9 +238,20 @@ fn exchange(
         return Ok(());
     }
     let id = net.next_id();
+    // Emulated headers are part of the request, as routes and listeners see it.
+    let emu = net.emulation();
+    let emulated = emu.request(req);
+    let req = emulated.as_ref().unwrap_or(req);
+    let kind = classify(&req.method, &req.url, &req.headers);
+    if emu.offline {
+        net.ev_request(id, req, kind);
+        net.ev_failed(id, super::emulate::OFFLINE_ERROR);
+        abort(conn.get_mut(), plain_abort);
+        return Ok(());
+    }
     // Held before it is announced, so an immediate decision finds it.
     let parked = net.routing().then(|| net.park(id, req));
-    net.ev_request(id, req, classify(&req.method, &req.url, &req.headers));
+    net.ev_request(id, req, kind);
     let decision = match parked {
         Some(rx) => {
             let gone = || browser_gone(conn.get_ref().sock());
@@ -250,9 +267,12 @@ fn exchange(
         }
         Decision::Fulfill {
             status,
-            headers,
+            mut headers,
             body,
         } => {
+            if kind.ty == "document" {
+                emu.document(&mut headers);
+            }
             let reason = http::reason(status);
             net.ev_response(id, status, reason, &req.url, &headers);
             let mut hs = strip_hop_by_hop(&headers);
@@ -270,8 +290,8 @@ fn exchange(
             Ok(())
         }
         Decision::Continue(o) => {
-            let (out, url_changed) = o.apply(req);
-            forward(net, id, req, &out, url_changed, conn, plain_abort)
+            let doc = (kind.ty == "document").then_some(&emu);
+            forward(net, id, req, &o.apply(req), conn, plain_abort, doc)
         }
     }
 }
@@ -286,18 +306,27 @@ const LOOPBACK_MARK: &str = "x-vs-loopback";
 /// Fail the browser's request without a retry. On macOS, CFNetwork
 /// silently retries a request whose connection closed before any
 /// response bytes, and treats a malformed header line as a response
-/// (fetch resolves with it). A response head that promises a body,
-/// followed by a close, is a hard network error there: fetch rejects
-/// and a navigation fails, with no retry. Chromium and libsoup do not
-/// retry a fresh connection, so elsewhere the connection is just
-/// dropped.
+/// (fetch resolves with it), so it gets [`ABORT_REDIRECT`] first.
+/// Chromium and libsoup do not retry a fresh connection, so elsewhere
+/// the connection is just dropped.
 fn abort(conn: &mut Stream, plain: bool) {
     if cfg!(target_os = "macos") && !plain {
-        let _ = conn.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 1048576\r\n\r\n");
+        let _ = conn.write_all(ABORT_REDIRECT);
         let _ = conn.flush();
     }
     conn.kill();
 }
+
+/// macOS abort: a redirect to [`ABORT_TARGET`]. A same-origin fetch
+/// would resolve with any response head it gets (a promised body that
+/// never comes only fails the body read), so the head must not be a
+/// response at all. The redirect comes back to this proxy, which drops
+/// it with no events and no bytes: a network error for every kind of
+/// request. (A custom scheme would fail too, but macOS offers to open
+/// it in another application when a navigation follows it.)
+const ABORT_TARGET: &str = "http://vs-aborted.invalid/";
+pub(super) const ABORT_REDIRECT: &[u8] =
+    b"HTTP/1.1 307 Temporary Redirect\r\nLocation: http://vs-aborted.invalid/\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
 
 fn close_field() -> (String, String) {
     ("Connection".into(), "close".into())
@@ -427,19 +456,23 @@ fn upgrade(
     Ok(())
 }
 
+/// Send `sent` (the request as overrides left it, and whether its URL
+/// changed) upstream and stream the response back. `document` is the
+/// emulation whose script policy applies, for a document.
 fn forward(
     net: &SessionNet,
     id: u64,
     req: &ProxyRequest,
-    out: &ProxyRequest,
-    url_changed: bool,
+    sent: &(ProxyRequest, bool),
     mut conn: BufReader<Stream>,
     plain_abort: bool,
+    document: Option<&NetEmulation>,
 ) -> io::Result<()> {
+    let (out, url_changed) = (&sent.0, sent.1);
     let sw = is_sw_script(req);
     let worker = is_worker_script(req);
     let out = &without_compression(out, sw || worker);
-    let (mut up_r, status, reason, head) =
+    let (mut up_r, status, reason, mut head) =
         match send_upstream(&net.mitm, out, url_changed, net.insecure()) {
             Ok(v) => v,
             Err(e) => {
@@ -448,6 +481,9 @@ fn forward(
                 return Ok(());
             }
         };
+    if let Some(e) = document {
+        e.document(&mut head.headers);
+    }
     net.ev_response(id, status, &reason, &req.url, &head.headers);
 
     if status == 101 {

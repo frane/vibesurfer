@@ -11,6 +11,11 @@ All notable changes to vibesurfer are recorded here. The format follows
 - Web-first assertions in the daemon: `vs_locate` op `expect` reads the element, judges the value in the page (text, regex, lists, attributes, checked state, classes, counts, viewport ratio, JS properties), and the daemon polls until the assertion holds; a timeout returns the last reading for the message.
 - Page events for test clients: `vs_session_open --events` (or `vs_events on`) gives an intercepting session's pages the page shims, which moved from testsurfer to `engine/shims`, and the daemon drains what they record (console messages, page errors, the document lifecycle, binding calls, WebSocket, worker and file chooser events) onto the `vs_net_poll` stream as `ev` lines, and each file a page saves as a `download` line. A client reads one stream and never polls a page. Cells `cell_page_events_reach_the_session_stream`, `cell_page_downloads_reach_the_session_stream`.
 - Clicks in one call: `vs_locate` with `click` waits for the element, clicks with native input, settles focus, and repeats a click a re-render swallowed. Cell `cell_locate_clicks_the_point_it_finds`.
+- `vs_emulate` (CLI `vs emulate`): Playwright's context options as session options. User agent, locale, time zone, touch, geolocation, permissions and the online state apply in the page from each document's start; the User-Agent and Accept-Language headers, extra headers, HTTP credentials, offline failures, and JavaScript off or CSP bypass are done by the intercept proxy, so a client needs no route round trip for them. Flag `emulate`; spec in docs/PRIMITIVES.md 19d. Cell `cell_emulate_sets_page_and_request_options`.
+
+### Fixed
+- An aborted request on macOS (route abort, or a proxy failure) no longer looks like a response to a same-origin `fetch`: the abort sent a `200` head before closing, and `fetch` resolves on the head, so only reading the body failed. It now sends a redirect back to the proxy, which drops it, and `fetch` rejects. Cross-origin fetches hid this, since CORS rejected the `200`.
+- `vs serve --stop` returns once the daemon process has exited, not only once its socket is gone, and an auto-spawn that loses the instance lock to a daemon on its way out starts another. Commands run right after a stop could wait out the 60 s start budget and fail.
 
 ## [0.2.22] - 2026-11-27
 

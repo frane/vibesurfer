@@ -517,6 +517,7 @@ mod tests {
             "help",
             "engine",
             "locate",
+            "emulate",
         ];
         // One tool for a command with subcommands.
         let renamed = [("record", "vs_record_start")];

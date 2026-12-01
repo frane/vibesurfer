@@ -460,6 +460,31 @@ click's token and the tree change follows the `result=` line, as a
 `vs_click_at` body; the reply's `clicks` counts the clicks, and with
 more than one the change is relative to the second-to-last.
 
+## 19d. `vs_emulate <base64 JSON>`: context options
+
+Playwright's context options as session options, for test clients. One
+JSON object; each call merges into what the session has.
+
+| Field | Where it applies |
+|---|---|
+| `userAgent` | `navigator.userAgent`, and the `User-Agent` header |
+| `locale` | `navigator.language`, Intl defaults, `Accept-Language` |
+| `timezoneId` | `Date` local time and Intl's default zone |
+| `hasTouch` | `ontouchstart`, coarse pointer media features |
+| `javaScriptEnabled: false` | documents get `script-src 'none'` |
+| `bypassCSP` | documents lose their CSP headers |
+| `geolocation`, `permissions` | `navigator.geolocation`, `navigator.permissions` |
+| `offline` | `navigator.onLine`; every request fails |
+| `extraHTTPHeaders` | set on every request |
+| `httpCredentials` | `Authorization: Basic` to `origin` (or every origin) |
+
+The first six are set before the session opens pages, as Playwright
+fixes them at context creation (`BAD_REQUEST` after). The page side runs
+at the start of every document, the open ones included; the request side
+is done by the proxy, so every field but `timezoneId`, `hasTouch`,
+`geolocation` and `permissions` needs an `--intercept` session. An offline request appears on the stream as `req`
+then `fail net::ERR_INTERNET_DISCONNECTED`. Flag `emulate` in `vs_status`.
+
 ---
 
 ## M5.5 amendments
