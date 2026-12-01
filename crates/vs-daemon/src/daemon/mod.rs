@@ -136,6 +136,9 @@ pub(crate) struct Inner {
     /// Popup events the engine has raised and the daemon has handled;
     /// see `daemon::popups`.
     pub(crate) popups: popups::Counters,
+    /// Held while a page queue is taken and its lines queued, so a
+    /// `vs_events sync` marker follows every event taken before it.
+    pub(crate) pump: Mutex<()>,
 }
 
 impl Daemon {
@@ -160,6 +163,7 @@ impl Daemon {
                 api_jars: Mutex::new(HashMap::new()),
                 traces: Mutex::new(HashMap::new()),
                 popups: popups::Counters::default(),
+                pump: Mutex::new(()),
             }),
         }
     }

@@ -80,20 +80,7 @@ impl Daemon {
     /// One pump pass: drain every events page of every events session.
     /// With `downloads`, also report the files pages saved since the last look.
     fn pump(&self, downloads: Option<&mut HashMap<String, HashSet<u64>>>) {
-        let targets: Vec<(String, String, PageHandle, Arc<SessionNet>)> = {
-            let sessions = self.inner.sessions.lock().expect("poisoned");
-            sessions
-                .iter()
-                .filter(|(_, s)| s.events)
-                .filter_map(|(sid, s)| s.net.clone().map(|net| (sid, s, net)))
-                .flat_map(|(sid, s, net)| {
-                    s.pages.values().filter_map(move |p| {
-                        p.engine_handle
-                            .map(|h| (sid.clone(), p.id.clone(), h, net.clone()))
-                    })
-                })
-                .collect()
-        };
+        let targets = self.event_pages(None);
         if let Some(seen) = downloads {
             seen.retain(|page, _| targets.iter().any(|(_, p, _, _)| p == page));
             for (_, page_id, handle, net) in &targets {
@@ -105,36 +92,74 @@ impl Daemon {
                 );
             }
         }
+        let _turn = self.inner.pump.lock().expect("poisoned");
         for (session_id, page_id, handle, net) in targets {
-            let Ok(EvalResult::Ok { value, .. }) = self.inner.engine.eval_js(handle, TAKE) else {
-                continue;
-            };
-            let Ok(Value::Object(got)) = serde_json::from_str::<Value>(&value) else {
-                continue;
-            };
-            let loaded = got
-                .get("ev")
-                .and_then(Value::as_array)
-                .is_some_and(|a| a.iter().any(|e| e["t"] == "domcontentloaded"));
-            if loaded {
-                self.mobile_document(&session_id, &page_id, handle);
-                if self.emulates_media(&session_id, &page_id) {
-                    // Off the pump: it fetches the sheets over the network.
-                    let d = self.clone();
-                    let (s, p) = (session_id.clone(), page_id.clone());
-                    let _ = std::thread::Builder::new()
-                        .name("vs-sheets".into())
-                        .spawn(move || d.adopt_sheets(&s, &p, handle));
-                }
+            self.drain_page(&session_id, &page_id, handle, &net);
+        }
+    }
+
+    /// `vs_events sync <token>`: take every page queue of the session
+    /// now, then queue `sync <token>`. A client that has read that line
+    /// has read every event its pages had raised when it asked.
+    pub fn sync_events(&self, session_id: &str, token: &str) -> Result<()> {
+        let net = self.stream_for(session_id)?;
+        let _turn = self.inner.pump.lock().expect("poisoned");
+        for (sid, page_id, handle, net) in self.event_pages(Some(session_id)) {
+            self.drain_page(&sid, &page_id, handle, &net);
+        }
+        net.push_line(format!("sync {token}\n"));
+        Ok(())
+    }
+
+    /// The pages of events sessions (of `only`, when given) with their streams.
+    fn event_pages(
+        &self,
+        only: Option<&str>,
+    ) -> Vec<(String, String, PageHandle, Arc<SessionNet>)> {
+        let sessions = self.inner.sessions.lock().expect("poisoned");
+        sessions
+            .iter()
+            .filter(|(sid, s)| s.events && only.is_none_or(|o| o == sid.as_str()))
+            .filter_map(|(sid, s)| s.net.clone().map(|net| (sid, s, net)))
+            .flat_map(|(sid, s, net)| {
+                s.pages.values().filter_map(move |p| {
+                    p.engine_handle
+                        .map(|h| (sid.clone(), p.id.clone(), h, net.clone()))
+                })
+            })
+            .collect()
+    }
+
+    /// Take one page's queue and put it on the stream.
+    fn drain_page(&self, session_id: &str, page_id: &str, handle: PageHandle, net: &SessionNet) {
+        let Ok(EvalResult::Ok { value, .. }) = self.inner.engine.eval_js(handle, TAKE) else {
+            return;
+        };
+        let Ok(Value::Object(got)) = serde_json::from_str::<Value>(&value) else {
+            return;
+        };
+        let loaded = got
+            .get("ev")
+            .and_then(Value::as_array)
+            .is_some_and(|a| a.iter().any(|e| e["t"] == "domcontentloaded"));
+        if loaded {
+            self.mobile_document(session_id, page_id, handle);
+            if self.emulates_media(session_id, page_id) {
+                // Off the pump: it fetches the sheets over the network.
+                let d = self.clone();
+                let (s, p) = (session_id.to_string(), page_id.to_string());
+                let _ = std::thread::Builder::new()
+                    .name("vs-sheets".into())
+                    .spawn(move || d.adopt_sheets(&s, &p, handle));
             }
-            for (key, tag) in [("ev", "ev"), ("q", "rq")] {
-                if let Some(items) = got
-                    .get(key)
-                    .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
-                {
-                    let b64 = base64::engine::general_purpose::STANDARD.encode(items.to_string());
-                    net.push_line(format!("{tag} {page_id} {b64}\n"));
-                }
+        }
+        for (key, tag) in [("ev", "ev"), ("q", "rq")] {
+            if let Some(items) = got
+                .get(key)
+                .filter(|v| v.as_array().is_some_and(|a| !a.is_empty()))
+            {
+                let b64 = base64::engine::general_purpose::STANDARD.encode(items.to_string());
+                net.push_line(format!("{tag} {page_id} {b64}\n"));
             }
         }
     }

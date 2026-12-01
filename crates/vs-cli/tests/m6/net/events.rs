@@ -119,3 +119,43 @@ fn cell_page_downloads_reach_the_session_stream() {
         assert!(text(5).starts_with("text/plain"), "the mime: {line}");
     }
 }
+
+/// `vs events sync <token>` queues `sync <token>` after every event the
+/// session's pages had raised: a client that reads the marker has them all.
+#[test]
+fn cell_events_sync_follows_the_events_before_it() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open", "--events"]);
+        assert_ok("session-open --events", &r);
+        let s = body_first(&r);
+        let r = sv(&ctx, &s, &["open", &purl(&ctx, "/events.html")]);
+        assert_ok("open", &r);
+        let page = body_first(&r);
+        let r = sv(
+            &ctx,
+            &s,
+            &["inspect", &page, "eval", "console.log('marker 7')"],
+        );
+        assert_ok("log", &r);
+        let r = sv(&ctx, &s, &["events", "sync", "t1"]);
+        assert_ok("events sync", &r);
+        let r = sv(&ctx, &s, &["net", "poll", "--wait-ms", "0"]);
+        assert_ok("net poll", &r);
+        let lines: Vec<&str> = r.stdout.lines().collect();
+        let sync = lines
+            .iter()
+            .position(|l| *l == "sync t1")
+            .unwrap_or_else(|| panic!("the sync line: {lines:?}"));
+        let logged = lines[..sync].iter().any(|l| {
+            l.strip_prefix("ev ")
+                .and_then(|rest| rest.split(' ').nth(1))
+                .and_then(|b| B64.decode(b).ok())
+                .is_some_and(|j| String::from_utf8_lossy(&j).contains("marker 7"))
+        });
+        assert!(
+            logged,
+            "the console event comes before the marker: {lines:?}"
+        );
+    }
+}

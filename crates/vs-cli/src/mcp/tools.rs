@@ -524,6 +524,7 @@ mod tests {
             "clock",
             "aria",
             "trace",
+            "events",
         ];
         // One tool for a command with subcommands.
         let renamed = [("record", "vs_record_start")];

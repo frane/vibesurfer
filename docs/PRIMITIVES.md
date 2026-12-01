@@ -426,6 +426,11 @@ the page holds while in-page routing is on. Answers go back as engine
 calls: `window.__ts.settle(id, {ok, v | e})` for a binding or a held
 request. Flag `events` in `vs_status`.
 
+`vs_events sync <token>` takes every page queue of the session at once
+and then queues `sync <token>`: a client that has read that line has
+every event raised before it asked (Playwright delivers an action's
+console messages and binding calls before the action returns).
+
 ## 19c. `vs_engine` and `vs_locate`: the page engine
 
 Test clients (testsurfer and its ports) address elements with

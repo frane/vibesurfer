@@ -637,6 +637,10 @@ pub enum Command {
         #[arg(long)]
         page: Option<String>,
     },
+    /// Page events on the session's `vs net poll` stream: `on`, `off`,
+    /// or `sync <token>` (take every page queue now, then queue
+    /// `sync <token>`). For client libraries (testsurfer).
+    Events { op: String, token: Option<String> },
     /// The page's (or a located element's) accessibility subtree as
     /// template text; with `--expect`, a template matched against it,
     /// retried until `--timeout` ms. For client libraries (testsurfer).

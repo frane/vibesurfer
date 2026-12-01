@@ -770,6 +770,15 @@ impl Command {
                 }
                 r
             }
+            Self::Events { op, token } => {
+                let mut r = Request::new("vs_events")
+                    .arg(op.clone())
+                    .flag_value("session", require_session(session_id)?);
+                if let Some(t) = token {
+                    r = r.arg(t.clone());
+                }
+                r
+            }
             Self::ApiRequest {
                 op,
                 args,

@@ -38,7 +38,21 @@ pub(super) fn handle_events(daemon: &Daemon, req: &Request) -> String {
     let on = match req.args.first().map(String::as_str) {
         Some("on") => true,
         Some("off") => false,
-        _ => return format_error(ErrorCode::BadRequest, vec!["vs_events: on|off".into()]),
+        Some("sync") => {
+            let Some(token) = req.args.get(1) else {
+                return format_error(ErrorCode::BadRequest, vec!["vs_events sync <token>".into()]);
+            };
+            return match daemon.sync_events(&session, token) {
+                Ok(()) => ResponseHead::ok(StateToken::ZERO).encode(),
+                Err(e) => format_daemon_error(&e),
+            };
+        }
+        _ => {
+            return format_error(
+                ErrorCode::BadRequest,
+                vec!["vs_events: on|off|sync <token>".into()],
+            )
+        }
     };
     match daemon.set_events(&session, on) {
         Ok(()) => ResponseHead::ok(StateToken::ZERO).encode(),
