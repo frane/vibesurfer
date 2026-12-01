@@ -90,7 +90,12 @@ impl Daemon {
     }
 
     /// Send `req`, following redirects, with `jar`'s cookies.
-    pub fn api_request(&self, session_id: &str, jar: &Jar, req: &ApiRequest) -> Result<ApiResponse> {
+    pub fn api_request(
+        &self,
+        session_id: &str,
+        jar: &Jar,
+        req: &ApiRequest,
+    ) -> Result<ApiResponse> {
         let shown = format!("{} {}", req.method, req.url);
         let ctx = AuditCtx::new("vs_request", session_id).with_args(
             shown.clone(),
