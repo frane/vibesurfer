@@ -25,6 +25,7 @@ pub(crate) mod support;
 pub(crate) mod helpers;
 
 mod act;
+mod aria;
 mod auth;
 mod challenge;
 mod clock;

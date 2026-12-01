@@ -3295,6 +3295,7 @@ dependencies = [
  "image",
  "interprocess",
  "rcgen",
+ "regex",
  "ring",
  "rustls",
  "serde_json",

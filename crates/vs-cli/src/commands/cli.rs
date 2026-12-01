@@ -637,6 +637,20 @@ pub enum Command {
         #[arg(long)]
         page: Option<String>,
     },
+    /// The page's (or a located element's) accessibility subtree as
+    /// template text; with `--expect`, a template matched against it,
+    /// retried until `--timeout` ms. For client libraries (testsurfer).
+    Aria {
+        page: String,
+        /// A locator request (JSON, as `vs locate` takes) for the element.
+        #[arg(long)]
+        locate: Option<String>,
+        /// A template to match (text).
+        #[arg(long)]
+        expect: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        timeout: u64,
+    },
     #[command(name = "request")]
     ApiRequest {
         /// `fetch` or `jar`.

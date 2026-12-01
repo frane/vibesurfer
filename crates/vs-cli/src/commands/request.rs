@@ -694,6 +694,28 @@ impl Command {
                 }
                 r
             }
+            Self::Aria {
+                page,
+                locate,
+                expect,
+                timeout,
+            } => {
+                use base64::Engine as _;
+                let mut r = Request::new("vs_aria")
+                    .arg(page.clone())
+                    .flag_value("session", require_session(session_id)?)
+                    .flag_value("timeout", timeout.to_string());
+                if let Some(l) = locate {
+                    r = r.flag_value("locate", l.clone());
+                }
+                if let Some(e) = expect {
+                    r = r.flag_value(
+                        "expect",
+                        base64::engine::general_purpose::STANDARD.encode(e),
+                    );
+                }
+                r
+            }
             Self::Clock { op, page } => {
                 use base64::Engine as _;
                 let mut r = Request::new("vs_clock")

@@ -12,6 +12,7 @@
 //! onto the engine thread via `EngineRuntime`; the daemon's own state
 //! is protected by `std::sync::Mutex`.
 
+mod aria_ops;
 mod audit;
 mod capture_post;
 mod clock;

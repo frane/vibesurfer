@@ -12,6 +12,7 @@
     clippy::cast_sign_loss
 )]
 
+pub(crate) mod aria;
 pub mod captures;
 pub mod config;
 pub(crate) mod cookie;

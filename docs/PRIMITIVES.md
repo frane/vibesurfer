@@ -532,6 +532,20 @@ in the open documents; `install`, `fixed` and `system` also run at the
 start of every later document, so a navigation keeps the clock. For all
 the session's pages, or one with `--page`. Flag `clock`.
 
+## 19g. `vs_aria <page> [--locate <JSON>] [--expect <base64>] [--timeout=<ms>]`
+
+Playwright's `ariaSnapshot` and `toMatchAriaSnapshot` for test clients.
+The page's accessibility tree (the one `vs_view` shows), or the subtree
+of the element a locator request finds (strict), rendered as template
+text: one `- role "name"` line per node, children indented under a
+trailing colon, `[level=N]` and `[checked]` attributes, unnamed generic
+wrappers left out. With `--expect`, a template in that format is matched
+against it: names exact after whitespace is collapsed, or `/regex/flags`;
+siblings in document order; a child at any depth under its parent;
+unmentioned nodes ignored. The match is retried until it holds or
+`--timeout` passes. Body: `found 0|1`, `match 0|1` (with `--expect`),
+`text <base64>`. Flag `aria`.
+
 ---
 
 ## M5.5 amendments
