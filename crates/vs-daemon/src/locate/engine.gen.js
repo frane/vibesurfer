@@ -83,7 +83,7 @@ var __tseEngine = (() => {
     return cleanRealm[name];
   };
   var Map = pristine("Map");
-  var Set = pristine("Set");
+  var Set2 = pristine("Set");
   var WeakMap = pristine("WeakMap");
   var WeakRef = pristine("WeakRef");
 
@@ -117,11 +117,11 @@ var __tseEngine = (() => {
     return out;
   }
   function docOrder(list) {
-    const seen = new Set();
+    const seen = new Set2();
     const uniq = list.filter((e) => seen.has(e) ? false : (seen.add(e), true));
     if (uniq.length < 2) return uniq;
     const rank = new Map();
-    const roots = new Set(uniq.map((e) => e.ownerDocument));
+    const roots = new Set2(uniq.map((e) => e.ownerDocument));
     for (const d of roots) allUnder(d).forEach((e, i) => rank.set(e, i));
     return uniq.sort((a, b) => {
       if (a.ownerDocument !== b.ownerDocument) {
@@ -413,7 +413,7 @@ var __tseEngine = (() => {
     if (!attr(e, "role") && (t === "form" || t === "section")) return null;
     return roleOf(e);
   }
-  var NAME_FROM_CONTENT = new Set([
+  var NAME_FROM_CONTENT = new Set2([
     "button",
     "cell",
     "checkbox",
@@ -470,7 +470,7 @@ var __tseEngine = (() => {
     return out;
   }
   function textAlternative(e, skip, visited, embedded) {
-    visited = visited || new Set();
+    visited = visited || new Set2();
     if (visited.has(e)) return "";
     visited.add(e);
     const lb = attr(e, "aria-labelledby");
@@ -552,7 +552,7 @@ var __tseEngine = (() => {
     for (let a = parentOf(e); a; a = parentOf(a)) if (attr(a, "aria-disabled") === "true") return true;
     return false;
   }
-  var DISABLEABLE = new Set([
+  var DISABLEABLE = new Set2([
     "application",
     "button",
     "checkbox",
@@ -912,8 +912,8 @@ var __tseEngine = (() => {
   }
 
   // engine/src/descriptions.ts
-  var VOID = new Set(["AREA", "BASE", "BR", "COL", "COMMAND", "EMBED", "HR", "IMG", "INPUT", "KEYGEN", "LINK", "MENUITEM", "META", "PARAM", "SOURCE", "TRACK", "WBR"]);
-  var BOOL_ATTR = new Set(["checked", "selected", "disabled", "readonly", "multiple"]);
+  var VOID = new Set2(["AREA", "BASE", "BR", "COL", "COMMAND", "EMBED", "HR", "IMG", "INPUT", "KEYGEN", "LINK", "MENUITEM", "META", "PARAM", "SOURCE", "TRACK", "WBR"]);
+  var BOOL_ATTR = new Set2(["checked", "selected", "disabled", "readonly", "multiple"]);
   var trim = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
   function preview(e) {
     if (e.nodeType === 9) return "#document";
@@ -979,7 +979,7 @@ var __tseEngine = (() => {
       case "attr":
         return attrQuery(root, q);
       case "and": {
-        const right = new Set(resolve(q.r, [root]));
+        const right = new Set2(resolve(q.r, [root]));
         return resolve(q.l, [root]).filter((e) => right.has(e));
       }
       case "or":
@@ -1161,7 +1161,7 @@ var __tseEngine = (() => {
     const next = all[back ? i <= 0 ? all.length - 1 : i - 1 : (i + 1) % all.length];
     if (next) next.focus();
   }
-  var held = new Set();
+  var held = new Set2();
   function keyEvent(target, type, info, mods) {
     const KE = (target.ownerDocument.defaultView || window).KeyboardEvent;
     const ev = new KE(type, {
@@ -1188,7 +1188,7 @@ var __tseEngine = (() => {
   }
   function pressKey(chord, phase) {
     const { mods: modList, key } = splitChord(chord);
-    const mods = new Set([...held, ...modList.map((m) => m === "ControlOrMeta" ? isMac ? "Meta" : "Control" : m)]);
+    const mods = new Set2([...held, ...modList.map((m) => m === "ControlOrMeta" ? isMac ? "Meta" : "Control" : m)]);
     const info = keyInfo(key, mods.has("Shift"));
     const target = deepActive() || document.body;
     const down = phase !== "up";
@@ -1314,7 +1314,7 @@ var __tseEngine = (() => {
   }
   function synthClick(e, a) {
     const button = { left: 0, middle: 1, right: 2 }[a.button || "left"];
-    const mods = new Set(a.modifiers || []);
+    const mods = new Set2(a.modifiers || []);
     const r = e.getBoundingClientRect();
     const x = r.left + (a.position ? a.position.x : r.width / 2);
     const y = r.top + (a.position ? a.position.y : r.height / 2);
@@ -1456,6 +1456,92 @@ var __tseEngine = (() => {
     return { values: chosen.map((o) => o.value) };
   }
 
+  // engine/src/expect.ts
+  function textMatch(actual, want, o) {
+    if (want.re) {
+      let flags = want.re[1];
+      if (o.ignoreCase === true) flags = flags.replace("i", "") + "i";
+      else if (o.ignoreCase === false) flags = flags.replace("i", "");
+      return new RegExp(want.re[0], flags).test(actual);
+    }
+    let a = o.normalize === false ? actual : N(actual);
+    let e = o.normalize === false ? want.s : N(want.s);
+    if (o.ignoreCase) {
+      a = a.toLowerCase();
+      e = e.toLowerCase();
+    }
+    return o.substring ? a.includes(e) : a === e;
+  }
+  function deepEqual(a, b) {
+    if (Object.is(a, b)) return true;
+    if (typeof a !== "object" || typeof b !== "object" || a === null || b === null) return false;
+    if (Array.isArray(a) !== Array.isArray(b)) return false;
+    if (a instanceof Date || b instanceof Date) return a instanceof Date && b instanceof Date && a.getTime() === b.getTime();
+    if (a instanceof RegExp || b instanceof RegExp) return String(a) === String(b);
+    const ka = Object.keys(a);
+    const kb = Object.keys(b);
+    return ka.length === kb.length && ka.every((k) => Object.prototype.hasOwnProperty.call(b, k) && deepEqual(a[k], b[k]));
+  }
+  var hasClasses = (actual, want) => {
+    const set = new Set(String(actual).split(/\s+/).filter(Boolean));
+    return String(want).split(/\s+/).filter(Boolean).every((c) => set.has(c));
+  };
+  var TESTS = {
+    /** Equal to test.v (deeply, for JS properties; test.ser: v is in the serialized form). */
+    eq: (v, t) => deepEqual(v, t.ser ? SER.des(t.v) : t.v),
+    /** Any match at all, or none (test.v false). */
+    attached: (v, t) => v > 0 === t.v,
+    /** A string read matches test.e ({ s } or { re }). */
+    text: (v, t) => textMatch(v == null ? "" : String(v), t.e, t),
+    /** A list of strings matches test.e item by item, or in order as a subsequence (substring). */
+    texts: (v, t) => {
+      const ok = (s, e) => textMatch(s, e, t);
+      if (t.substring) {
+        let j = 0;
+        for (const s of v) if (j < t.e.length && ok(s, t.e[j])) j++;
+        return j === t.e.length;
+      }
+      return v.length === t.e.length && v.every((s, i) => ok(s, t.e[i]));
+    },
+    /** An attribute: present, and with test.e, matching it. */
+    attr: (v, t) => v !== null && v !== void 0 && (!t.e || textMatch(v, t.e, t)),
+    /** A checkbox state { c, m } is test.want: true, false or 'mixed'. */
+    checked: (v, t) => v && (t.want === "mixed" ? v.m === true : v.c === t.want),
+    /** A viewport ratio above 0, and at least test.min when given. */
+    ratio: (v, t) => v > 0 && (t.min === void 0 || t.min === null || v >= t.min),
+    /** Every class in test.e is in the class string. */
+    classes: (v, t) => hasClasses(v || "", t.e),
+    /** A class string per match, each containing test.e[i]'s classes. */
+    classesEach: (v, t) => v.length === t.e.length && v.every((c, i) => hasClasses(c, t.e[i])),
+    /** A count equal to test.v. */
+    count: (v, t) => v === t.v
+  };
+  function expectSample(els, a, ONE2, OPS2) {
+    const read = a.read;
+    const test = TESTS[a.test.t];
+    if (!test) throw new Error(`unknown expect test ${a.test.t}`);
+    const finish = (s) => {
+      if (s.pass !== !!a.not && (s.found || s.missingOk)) return s;
+      return { $retry: "expect", $sample: s };
+    };
+    if (read.many) {
+      const v2 = OPS2[read.op](els, read.args || {});
+      const p2 = els.length === 1 ? preview(els[0]) : void 0;
+      return finish({ pass: !!test(v2, a.test), found: true, r: v2, n: els.length, p: p2 });
+    }
+    if (read.op === "visible") {
+      if (els.length > 1) return { $strict: els.slice(0, 10).map((e) => `${preview(e)} aka ${aka(e)}`), n: els.length };
+      const visible = els.length === 1 && isVisible(els[0]);
+      return finish({ pass: visible === a.test.v, found: els.length === 1, missingOk: a.missingOk, r: visible, n: els.length, p: els[0] && preview(els[0]) });
+    }
+    if (els.length === 0) return finish({ pass: false, found: false, n: 0 });
+    if (els.length > 1) return { $strict: els.slice(0, 10).map((e) => `${preview(e)} aka ${aka(e)}`), n: els.length };
+    const p = preview(els[0]);
+    const judge = (v2) => finish({ pass: !!test(v2, a.test), found: true, r: v2, n: 1, p });
+    const v = ONE2[read.op](els[0], read.args || {});
+    return v && typeof v.then === "function" ? v.then(judge) : judge(v);
+  }
+
   // engine/src/ops.ts
   function inputValue(e) {
     if (/^(input|textarea|select)$/.test(tag(e))) return e.value;
@@ -1591,6 +1677,10 @@ var __tseEngine = (() => {
     elTexts: (els) => els.map((e) => elementText(e)),
     innerTexts: (els) => els.map((e) => e.innerText || ""),
     visibleAny: (els) => els.some(isVisible),
+    /** An attribute of every match ('' when absent). */
+    attrs: (els, a) => els.map((e) => e.getAttribute(a.name) ?? ""),
+    /** One assertion sample; see expect.ts. */
+    expect: (els, a) => expectSample(els, a, ONE, OPS),
     /**
      * locator.waitFor: true once the matches are in `a.state`, else a
      * retry, so the daemon waits. Visible and hidden are strict, as in
@@ -1816,7 +1906,9 @@ var __tseEngine = (() => {
           if (r.none) return { k: "none" };
           if (r.strict) return { k: "strict", strict: r.strict, n: r.n };
           const v = r.v;
-          if (v && typeof v === "object" && typeof v.$retry === "string") return { k: "retry", why: v.$retry, p: r.p };
+          if (v && typeof v === "object" && typeof v.$retry === "string") {
+            return { k: "retry", why: v.$retry, p: r.p, ...v.$sample ? { sample: SER.ser(v.$sample) } : {} };
+          }
           if (v && typeof v === "object" && Array.isArray(v.$strict)) return { k: "strict", strict: v.$strict, n: v.n };
           return { k: "ok", v: SER.ser(v), n: r.n, p: r.p };
         }

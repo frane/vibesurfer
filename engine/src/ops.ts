@@ -16,6 +16,7 @@ import { aka, preview } from './descriptions.ts';
 import { HANDLES, adopt, isEl } from './handles.ts';
 import { resolve } from './resolution.ts';
 import { deepActive, dispatch, editableTarget, fill, insertText, pressKey, selectOption, synthClick } from './input.ts';
+import { expectSample } from './expect.ts';
 
 function inputValue(e) {
   if (/^(input|textarea|select)$/.test(tag(e))) return e.value;
@@ -181,6 +182,10 @@ const OPS = {
   elTexts: (els) => els.map((e) => elementText(e)),
   innerTexts: (els) => els.map((e) => e.innerText || ''),
   visibleAny: (els) => els.some(isVisible),
+  /** An attribute of every match ('' when absent). */
+  attrs: (els, a) => els.map((e) => e.getAttribute(a.name) ?? ''),
+  /** One assertion sample; see expect.ts. */
+  expect: (els, a) => expectSample(els, a, ONE, OPS),
   /**
    * locator.waitFor: true once the matches are in `a.state`, else a
    * retry, so the daemon waits. Visible and hidden are strict, as in
@@ -409,7 +414,11 @@ export const api = {
         if (r.none) return { k: 'none' };
         if (r.strict) return { k: 'strict', strict: r.strict, n: r.n };
         const v = r.v;
-        if (v && typeof v === 'object' && typeof v.$retry === 'string') return { k: 'retry', why: v.$retry, p: r.p };
+        if (v && typeof v === 'object' && typeof v.$retry === 'string') {
+          // An assertion that does not hold yet carries its sample, so a
+          // timeout can say what the page showed last.
+          return { k: 'retry', why: v.$retry, p: r.p, ...(v.$sample ? { sample: SER.ser(v.$sample) } : {}) };
+        }
         if (v && typeof v === 'object' && Array.isArray(v.$strict)) return { k: 'strict', strict: v.$strict, n: v.n };
         return { k: 'ok', v: SER.ser(v), n: r.n, p: r.p };
       },
