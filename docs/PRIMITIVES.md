@@ -513,9 +513,10 @@ JSON object; each call merges into what the session has.
 The first seven are set before the session opens pages, as Playwright
 fixes them at context creation (`BAD_REQUEST` after). The page side runs
 at the start of every document, the open ones included; the request side
-is done by the proxy, so every field but `timezoneId`, `hasTouch`,
-`geolocation`, `permissions` and the media features needs an
-`--intercept` session. An offline request appears on the stream as `req`
+is done by the proxy. A session without `--intercept` gets the page side
+alone (`userAgent`, `locale` and `offline` change `navigator`, not the
+requests) and refuses `extraHTTPHeaders`, `httpCredentials`,
+`javaScriptEnabled: false` and `bypassCSP`. An offline request appears on the stream as `req`
 then `fail net::ERR_INTERNET_DISCONNECTED`. Flag `emulate` in `vs_status`.
 
 ## 19e. `vs_request`: HTTP from the daemon

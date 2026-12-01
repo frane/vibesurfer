@@ -186,3 +186,38 @@ fn cell_emulate_sets_page_and_request_options() {
         assert_eq!(eval(&ctx, &s, &page, probe), "ok");
     }
 }
+
+/// Without the proxy the page side still applies; options that live on
+/// the request side alone are refused.
+#[test]
+fn cell_emulate_without_the_proxy_is_page_side() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open", "--isolated"]);
+        assert_ok("session-open --isolated", &r);
+        let s = body_first(&r);
+        assert_ok(
+            "page side",
+            &sv(
+                &ctx,
+                &s,
+                &["emulate", r#"{"userAgent":"Lab/2","offline":true}"#],
+            ),
+        );
+        let r = sv(
+            &ctx,
+            &s,
+            &["emulate", r#"{"extraHTTPHeaders":{"x-a":"1"}}"#],
+        );
+        assert!(
+            r.stdout.contains("BAD_REQUEST") && r.stdout.contains("--intercept"),
+            "headers refused: {}",
+            r.stdout
+        );
+        let r = sv(&ctx, &s, &["open", "data:text/html,<p>x</p>"]);
+        assert_ok("open", &r);
+        let page = body_first(&r);
+        assert_eq!(eval(&ctx, &s, &page, "navigator.userAgent"), "Lab/2");
+        assert_eq!(eval(&ctx, &s, &page, "navigator.onLine"), "false");
+    }
+}

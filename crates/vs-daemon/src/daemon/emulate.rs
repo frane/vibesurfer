@@ -6,7 +6,9 @@
 //! of the session; the request side (the User-Agent and Accept-Language
 //! headers, extra headers, HTTP credentials, offline, JavaScript off,
 //! CSP bypass) is done by the session's proxy. A client sets them once
-//! and needs no route round trip or script of its own.
+//! and needs no route round trip or script of its own. A session
+//! without the proxy gets the page side only, and refuses the options
+//! that have none.
 
 use serde_json::{Map, Value};
 use vs_engine_webkit::PageHandle;
@@ -39,13 +41,11 @@ const PAGE: &[&str] = &[
     "permissions",
     "offline",
 ];
-/// Fields that need the session's proxy.
-const NET: &[&str] = &[
-    "userAgent",
-    "locale",
+/// Fields done by the session's proxy alone. Without one they are
+/// refused; user agent, locale and offline keep their page side.
+const REQUEST_ONLY: &[&str] = &[
     "extraHTTPHeaders",
     "httpCredentials",
-    "offline",
     "javaScriptEnabled",
     "bypassCSP",
 ];
@@ -173,15 +173,28 @@ impl Daemon {
             let media = cfg.keys().any(|k| MEDIA.contains(&k.as_str()));
             let (scripts, pages): (Vec<String>, Vec<(String, PageHandle)>) = {
                 let mut sessions = self.inner.sessions.lock().expect("poisoned");
-                let s = sessions.get_mut(session_id).ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
+                let s = sessions
+                    .get_mut(session_id)
+                    .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
                 if let Some(k) = cfg.keys().find(|k| FIXED.contains(&k.as_str())) {
                     if !s.pages.is_empty() {
                         return Err(bad(format!("{k} is set before the session opens pages")));
                     }
                 }
-                let needs_net = cfg.iter().any(|(k, v)| NET.contains(&k.as_str()) && !v.is_null() && *v != Value::Bool(false));
+                // The value that asks nothing of the proxy: none, no headers,
+                // scripts on, CSP kept.
+                let off = |k: &str, v: &Value| {
+                    v.is_null()
+                        || v.as_object().is_some_and(Map::is_empty)
+                        || *v == Value::Bool(k == "javaScriptEnabled")
+                };
+                let needs_net = cfg
+                    .iter()
+                    .any(|(k, v)| REQUEST_ONLY.contains(&k.as_str()) && !off(k, v));
                 if needs_net && !s.intercept {
-                    return Err(bad("headers, credentials, offline and script policy need an --intercept session"));
+                    return Err(bad(
+                        "extra headers, credentials and script policy need an --intercept session",
+                    ));
                 }
                 for (k, v) in cfg {
                     s.emulation.insert(k.clone(), v.clone());
@@ -190,7 +203,10 @@ impl Daemon {
                     let e = s.net_emulation();
                     s.running_net(self)?.set_emulation(e);
                 }
-                let scripts: Vec<String> = page_script(cfg).into_iter().chain(media_script(cfg, &s.emulation)).collect();
+                let scripts: Vec<String> = page_script(cfg)
+                    .into_iter()
+                    .chain(media_script(cfg, &s.emulation))
+                    .collect();
                 if scripts.is_empty() {
                     return Ok(());
                 }
