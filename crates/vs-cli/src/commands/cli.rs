@@ -620,6 +620,15 @@ pub enum Command {
     /// ({method, url, headers, body (base64), maxRedirects}) follows
     /// redirects with the cookies of `--page`'s session or of the named
     /// `--jar`; `jar <name> list|clear|drop` reads or drops a jar.
+    /// Playwright's Clock: fake time in the session's pages (or one
+    /// page with `--page`). JSON op: {"kind": "install", "time": ms},
+    /// fastForward/runFor {"ms"}, pauseAt/fixed/system {"time"}, resume.
+    /// For client libraries (testsurfer).
+    Clock {
+        op: String,
+        #[arg(long)]
+        page: Option<String>,
+    },
     #[command(name = "request")]
     ApiRequest {
         /// `fetch` or `jar`.

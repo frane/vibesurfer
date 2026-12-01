@@ -519,6 +519,7 @@ mod tests {
             "locate",
             "emulate",
             "request",
+            "clock",
         ];
         // One tool for a command with subcommands.
         let renamed = [("record", "vs_record_start")];

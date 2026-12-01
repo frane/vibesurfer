@@ -13,6 +13,7 @@
 //! is protected by `std::sync::Mutex`.
 
 mod audit;
+mod clock;
 mod emulate;
 mod mobile;
 pub mod responses;

@@ -78,6 +78,36 @@ pub(super) fn handle_emulate(daemon: &Daemon, req: &Request) -> String {
     }
 }
 
+/// `vs_clock <base64 JSON op> [--page=<id>]` (see `daemon::clock`).
+pub(super) fn handle_clock(daemon: &Daemon, req: &Request) -> String {
+    use base64::Engine as _;
+    let session = match require_session(req) {
+        Ok(s) => s,
+        Err(msg) => return format_error(ErrorCode::BadRequest, vec![msg]),
+    };
+    let op = req
+        .args
+        .first()
+        .and_then(|a| {
+            base64::engine::general_purpose::STANDARD
+                .decode(a.trim())
+                .ok()
+        })
+        .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+        .filter(serde_json::Value::is_object);
+    let Some(op) = op else {
+        return format_error(
+            ErrorCode::BadRequest,
+            vec!["vs_clock: <base64 JSON op>".into()],
+        );
+    };
+    let page = flag_value(req, "page");
+    match daemon.clock(&session, page.as_deref(), &op) {
+        Ok(()) => ResponseHead::ok(StateToken::ZERO).encode(),
+        Err(e) => format_daemon_error(&e),
+    }
+}
+
 pub(super) fn handle_session_close(daemon: &Daemon, req: &Request) -> String {
     // `--all` / `--idle-for=<dur>` sweep the workspace; a bare id
     // closes one session, as it always has.

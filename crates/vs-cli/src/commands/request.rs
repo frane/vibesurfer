@@ -686,6 +686,16 @@ impl Command {
                 }
                 r
             }
+            Self::Clock { op, page } => {
+                use base64::Engine as _;
+                let mut r = Request::new("vs_clock")
+                    .arg(base64::engine::general_purpose::STANDARD.encode(op))
+                    .flag_value("session", require_session(session_id)?);
+                if let Some(p) = page {
+                    r = r.flag_value("page", p.clone());
+                }
+                r
+            }
             Self::ApiRequest {
                 op,
                 args,

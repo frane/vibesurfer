@@ -514,6 +514,18 @@ request replaces the jar's. The reply is the `vs_net_fetch` shape:
 `jar` answers with the jar as a JSON cookie list (`vs_cookies`' shape).
 Flag `request` in `vs_status`.
 
+## 19f. `vs_clock <base64 JSON op> [--page=<id>]`: fake time
+
+Playwright's Clock for test clients: a page script fakes `Date`, timers,
+animation frames and `performance.now`. Ops: `{"kind":"install",
+"time"?}`, `fastForward` and `runFor` with `ms` (fast-forward fires each
+due timer once, run-for every one on the way), `pauseAt` with `time`,
+`resume`, `fixed` (Date always answers `time`), `system` (move the wall
+clock without firing timers). Times are Unix milliseconds. Each op runs
+in the open documents; `install`, `fixed` and `system` also run at the
+start of every later document, so a navigation keeps the clock. For all
+the session's pages, or one with `--page`. Flag `clock`.
+
 ---
 
 ## M5.5 amendments

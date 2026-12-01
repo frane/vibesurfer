@@ -188,6 +188,7 @@ pub fn dispatch(daemon: &Daemon, req: &Request) -> String {
         "vs_events" => lifecycle::handle_events(daemon, req),
         "vs_emulate" => lifecycle::handle_emulate(daemon, req),
         "vs_request" => request_ops::handle_request(daemon, req),
+        "vs_clock" => lifecycle::handle_clock(daemon, req),
         "vs_locate" => locate_ops::handle_locate(daemon, req),
         "vs_move_to" => engine_ops::handle_cursor(daemon, req, "move_to"),
         "vs_click_at" => engine_ops::handle_cursor(daemon, req, "click_at"),

@@ -91,26 +91,26 @@ fn only(cfg: &Map<String, Value>, keys: &[&str]) -> Map<String, Value> {
 /// `(<script>)(<cfg>)`, without the script's header comment: `eval_js`
 /// runs a script as `return <it>`, and a comment line there would end
 /// the statement.
-fn call(script: &str, cfg: Map<String, Value>) -> String {
+pub(super) fn call(script: &str, arg: &Value) -> String {
     let body = script
         .lines()
         .skip_while(|l| l.starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    format!("{}({})", body.trim_end(), Value::Object(cfg))
+    format!("{}({arg})", body.trim_end())
 }
 
 /// The page script for `cfg`'s page fields, or `None` when it has none.
 fn page_script(cfg: &Map<String, Value>) -> Option<String> {
     let part = only(cfg, PAGE);
-    (!part.is_empty()).then(|| call(EMULATION_JS, part))
+    (!part.is_empty()).then(|| call(EMULATION_JS, &Value::Object(part)))
 }
 
 /// The media script for the merged media features, when `cfg` changes any.
 fn media_script(cfg: &Map<String, Value>, merged: &Map<String, Value>) -> Option<String> {
     cfg.keys()
         .any(|k| MEDIA.contains(&k.as_str()))
-        .then(|| call(MEDIA_JS, only(merged, MEDIA)))
+        .then(|| call(MEDIA_JS, &Value::Object(only(merged, MEDIA))))
 }
 
 impl SessionState {
@@ -261,7 +261,7 @@ impl Daemon {
 
     /// Add `scripts` to later documents of `pages` and run them in the
     /// open ones; with `media`, adopt their unreadable stylesheets too.
-    fn install(
+    pub(super) fn install(
         &self,
         session_id: &str,
         pages: &[(String, PageHandle)],
