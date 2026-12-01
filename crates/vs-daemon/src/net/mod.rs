@@ -232,7 +232,24 @@ impl SessionNet {
     pub fn start(mitm: Arc<Mitm>) -> io::Result<Arc<Self>> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
-        let net = Arc::new(Self {
+        let net = Self::new(port, mitm);
+        let for_thread = net.clone();
+        std::thread::Builder::new()
+            .name(format!("vs-net-{port}"))
+            .spawn(move || proxy::serve(&listener, &for_thread))?;
+        Ok(net)
+    }
+
+    /// The event stream alone, for a session without the proxy
+    /// (`vs_events` on a plain session): page events, popups, dialogs
+    /// and downloads, but no network traffic.
+    #[must_use]
+    pub fn stream_only(mitm: Arc<Mitm>) -> Arc<Self> {
+        Self::new(0, mitm)
+    }
+
+    fn new(port: u16, mitm: Arc<Mitm>) -> Arc<Self> {
+        Arc::new(Self {
             port,
             mitm,
             insecure: AtomicBool::new(false),
@@ -248,12 +265,7 @@ impl SessionNet {
             held: Mutex::new(HashMap::new()),
             bodies: Mutex::new(Bodies::default()),
             popups_settled: Mutex::new(None),
-        });
-        let for_thread = net.clone();
-        std::thread::Builder::new()
-            .name(format!("vs-net-{port}"))
-            .spawn(move || proxy::serve(&listener, &for_thread))?;
-        Ok(net)
+        })
     }
 
     #[must_use]
@@ -274,7 +286,9 @@ impl SessionNet {
         }
         self.set_route(false);
         // Wake the blocking accept so the thread sees `closed`.
-        let _ = TcpStream::connect(("127.0.0.1", self.port));
+        if self.port != 0 {
+            let _ = TcpStream::connect(("127.0.0.1", self.port));
+        }
         self.events_cv.notify_all();
     }
 

@@ -41,9 +41,14 @@ fn net_and_id(
     req: &Request,
 ) -> Result<(std::sync::Arc<SessionNet>, Option<u64>), String> {
     let session_id = require_session(req).map_err(bad)?;
-    let net = daemon
-        .net_for(&session_id)
-        .map_err(|e| format_daemon_error(&e))?;
+    // The stream alone serves sessions without the proxy (`vs_events`).
+    let stream = matches!(req.primitive.as_str(), "vs_net_poll" | "vs_net_dialog");
+    let net = if stream {
+        daemon.stream_for(&session_id)
+    } else {
+        daemon.net_for(&session_id)
+    }
+    .map_err(|e| format_daemon_error(&e))?;
     let with_id = !matches!(
         req.primitive.as_str(),
         "vs_net_poll" | "vs_net_route" | "vs_net_har"

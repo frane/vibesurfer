@@ -400,10 +400,12 @@ Playwright's: `**` any text, `*` any but `/`, `{a,b}` either. Flag `har`.
 
 ### `vs_events on|off` (and `vs_session_open --events`)
 
-Page events for test clients, in `--intercept` sessions. With events
-on, every page of the session carries the page shims (`engine/shims`)
-from its first document, and the daemon drains what they queue onto the
-`vs_net_poll` stream:
+Page events for test clients. With events on, every page of the session
+carries the page shims (`engine/shims`) from its first document, and the
+daemon drains what they queue onto the `vs_net_poll` stream. A session
+without `--intercept` gets a stream of its own: the lines below, popups,
+closes, crashes and dialogs, but no network traffic (`vs_net_poll` and
+`vs_net_dialog` work on it; the other `vs_net_*` need the proxy).
 
 ```
 ev <page> <base64 JSON array>

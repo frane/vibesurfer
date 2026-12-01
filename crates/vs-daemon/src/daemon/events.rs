@@ -38,8 +38,9 @@ const DOWNLOAD_EVERY: u64 = 7;
 const TAKE: &str = "JSON.stringify(window.__ts && window.__ts.take ? window.__ts.take() : null)";
 
 impl Daemon {
-    /// Turn page events on or off for an intercepting session. On
-    /// installs the shims in its open pages and every later one.
+    /// Turn page events on or off for a session. On installs the shims
+    /// in its open pages and every later one; a session without the
+    /// proxy gets an event stream of its own.
     pub fn set_events(&self, session_id: &str, on: bool) -> Result<()> {
         let ctx = AuditCtx::new("vs_events", session_id).with_args(
             if on { "on" } else { "off" }.into(),
@@ -51,10 +52,8 @@ impl Daemon {
                 let s = sessions
                     .get_mut(session_id)
                     .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
-                if !s.intercept {
-                    return Err(DaemonError::Other(anyhow::anyhow!(
-                        "vs_events: needs an --intercept session"
-                    )));
+                if on {
+                    s.event_stream(self)?;
                 }
                 let was = s.events;
                 s.events = on;

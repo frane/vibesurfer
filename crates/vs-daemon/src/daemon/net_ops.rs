@@ -26,6 +26,23 @@ impl SessionState {
         self.net = Some(net.clone());
         Ok(net)
     }
+
+    /// The session's event stream: its proxy when it intercepts, else a
+    /// stream of its own (page events, popups, dialogs, downloads).
+    pub(crate) fn event_stream(&mut self, daemon: &Daemon) -> Result<Arc<SessionNet>> {
+        if self.intercept {
+            return self.running_net(daemon);
+        }
+        if let Some(net) = &self.net {
+            return Ok(net.clone());
+        }
+        let net = SessionNet::stream_only(daemon.mitm()?);
+        if self.popups {
+            net.set_popups_settled(daemon.popups_settled_fn());
+        }
+        self.net = Some(net.clone());
+        Ok(net)
+    }
 }
 
 impl Daemon {
@@ -56,5 +73,21 @@ impl Daemon {
             ));
         }
         s.running_net(self)
+    }
+
+    /// The event stream of `session_id` (`vs_net_poll`, `vs_net_dialog`):
+    /// an intercepting session's, or one `vs_events` started.
+    pub fn stream_for(&self, session_id: &str) -> Result<Arc<SessionNet>> {
+        self.touch(session_id, None);
+        let mut sessions = self.inner.sessions.lock().expect("poisoned");
+        let s = sessions
+            .get_mut(session_id)
+            .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
+        if s.intercept || s.net.is_some() {
+            return s.event_stream(self);
+        }
+        Err(DaemonError::BadRequest(
+            "session has no event stream; open it with --intercept or turn on vs_events".into(),
+        ))
     }
 }

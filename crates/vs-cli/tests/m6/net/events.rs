@@ -13,10 +13,22 @@ use super::harness::{purl, sv};
 
 #[test]
 fn cell_page_events_reach_the_session_stream() {
+    page_events(&["--intercept"]);
+}
+
+/// A session without the proxy gets a stream of its own.
+#[test]
+fn cell_page_events_without_the_proxy() {
+    page_events(&[]);
+}
+
+fn page_events(open_flags: &[&str]) {
     for _ in each_available_backend() {
         let ctx = TestContext::start();
-        let r = ctx.vs(&["session-open", "--intercept", "--events"]);
-        assert_ok("session-open --intercept --events", &r);
+        let mut args = vec!["session-open", "--events"];
+        args.extend_from_slice(open_flags);
+        let r = ctx.vs(&args);
+        assert_ok("session-open --events", &r);
         let s = body_first(&r);
         let r = sv(&ctx, &s, &["open", &purl(&ctx, "/events.html")]);
         assert_ok("open", &r);
