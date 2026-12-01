@@ -391,12 +391,16 @@ impl Command {
                 button,
                 count,
                 modifiers,
+                css,
             } => {
                 let s = require_session(session_id)?;
                 let mut r = Request::new("vs_click_at")
                     .arg(page.clone())
                     .arg(x.to_string())
                     .arg(y.to_string());
+                if *css {
+                    r = r.flag("css");
+                }
                 if let Some(b) = button {
                     r = r.flag_value("button", b.clone());
                 }

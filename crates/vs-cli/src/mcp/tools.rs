@@ -184,6 +184,7 @@ pub fn build_cli(name: &str, args: &Value) -> Result<(Cli, CallOpts)> {
                 .and_then(Value::as_u64)
                 .and_then(|c| u8::try_from(c).ok()),
             modifiers: opt_str(args, "modifiers"),
+            css: false,
         },
         "vs_type" => Command::Type {
             page: req_str(args, "page")?,

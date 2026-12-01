@@ -140,6 +140,16 @@ impl Daemon {
         Ok(click)
     }
 
+    /// View px per CSS px of `page_id`: its mobile zoom, else 1. Cursor
+    /// primitives with `--css` take CSS px and scale by it.
+    pub fn css_zoom(&self, session_id: &str, page_id: &str) -> Result<f64> {
+        if !self.session_is_mobile(session_id) {
+            return Ok(1.0);
+        }
+        let handle = self.engine_handle_for(session_id, page_id)?;
+        self.mobile_layout(session_id, page_id, handle, false)
+    }
+
     /// Before a call into a mobile page: lay it out again if its document changed.
     pub(crate) fn mobile_check(&self, session_id: &str, page_id: &str, handle: PageHandle) {
         if self.session_is_mobile(session_id) {

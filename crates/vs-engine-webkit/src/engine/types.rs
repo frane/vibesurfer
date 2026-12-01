@@ -82,6 +82,36 @@ pub enum CursorOp {
     Wheel { x: f64, y: f64, dx: f64, dy: f64 },
 }
 
+impl CursorOp {
+    /// The same op with its points scaled by `z` (CSS px to view px of a
+    /// zoomed page). A wheel's deltas are CSS px of scrolling and stay.
+    #[must_use]
+    pub fn scaled(self, z: f64) -> Self {
+        match self {
+            Self::MoveTo { x, y } => Self::MoveTo { x: x * z, y: y * z },
+            Self::ClickAt { x, y } => Self::ClickAt { x: x * z, y: y * z },
+            Self::HoverAt { x, y } => Self::HoverAt { x: x * z, y: y * z },
+            Self::Drag { x1, y1, x2, y2 } => Self::Drag {
+                x1: x1 * z,
+                y1: y1 * z,
+                x2: x2 * z,
+                y2: y2 * z,
+            },
+            Self::Click { x, y, opts } => Self::Click {
+                x: x * z,
+                y: y * z,
+                opts,
+            },
+            Self::Wheel { x, y, dx, dy } => Self::Wheel {
+                x: x * z,
+                y: y * z,
+                dx,
+                dy,
+            },
+        }
+    }
+}
+
 pub use crate::backend::auth::CookieData;
 
 /// What [`Engine::cookies`] does to the jar.

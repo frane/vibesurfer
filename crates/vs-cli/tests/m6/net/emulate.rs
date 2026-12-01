@@ -221,3 +221,44 @@ fn cell_emulate_without_the_proxy_is_page_side() {
         assert_eq!(eval(&ctx, &s, &page, "navigator.onLine"), "false");
     }
 }
+
+/// `click-at --css` takes CSS px of a zoomed mobile page: a button at
+/// x = 900 of a 980 px layout is hit on a 390 px screen.
+#[test]
+fn cell_click_at_css_scales_by_the_mobile_zoom() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open", "--intercept"]);
+        assert_ok("session-open --intercept", &r);
+        let s = body_first(&r);
+        assert_ok(
+            "mobile",
+            &sv(&ctx, &s, &["emulate", r#"{"isMobile":true}"#]),
+        );
+        let r = sv(&ctx, &s, &["open", "about:blank"]);
+        assert_ok("open", &r);
+        let page = body_first(&r);
+        assert_ok("viewport", &sv(&ctx, &s, &["viewport", &page, "390x664"]));
+        let html = "data:text/html,<body style=margin:0><button style=position:absolute;left:880px;top:0;width:60px;height:40px onclick=document.title='hit'>b</button>";
+        assert_ok("goto", &sv(&ctx, &s, &["goto", &page, html]));
+        assert_eq!(eval(&ctx, &s, &page, "window.innerWidth"), "980");
+        let r = sv(&ctx, &s, &["view", &page, "--full"]);
+        let token = crate::support::token_of(&r);
+        let r = sv(
+            &ctx,
+            &s,
+            &[
+                "click-at",
+                &page,
+                "905",
+                "20",
+                "--css",
+                "-M",
+                "robotic",
+                &format!("--token={token}"),
+            ],
+        );
+        assert_ok("click-at --css", &r);
+        assert_eq!(eval(&ctx, &s, &page, "document.title"), "hit");
+    }
+}

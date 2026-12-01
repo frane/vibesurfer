@@ -401,6 +401,15 @@ pub(super) fn handle_cursor(daemon: &Daemon, req: &Request, kind: &str) -> Strin
         Ok(o) => o,
         Err(msg) => return format_error(ErrorCode::BadRequest, vec![msg]),
     };
+    // `--css`: the points are CSS px of the page, scaled by its mobile zoom.
+    let op = if req.flags.contains_key("css") {
+        match daemon.css_zoom(&session_id, &page_id) {
+            Ok(z) => op.scaled(z),
+            Err(e) => return format_daemon_error(&e),
+        }
+    } else {
+        op
+    };
     // Token check for click_at / drag (mutating ops).
     if matches!(kind, "click_at" | "drag") {
         let Some(_token) = flag_value(req, "token") else {

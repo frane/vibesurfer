@@ -376,6 +376,10 @@ pub enum Command {
         /// Held keys: shift,ctrl,alt,meta.
         #[arg(long)]
         modifiers: Option<String>,
+        /// `x`, `y` are CSS px of the page, scaled by its mobile zoom
+        /// (client libraries).
+        #[arg(long, hide = true)]
+        css: bool,
     },
     /// Hover at `(x, y)`.
     #[command(visible_alias = "ha")]
