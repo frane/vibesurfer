@@ -5,9 +5,11 @@ use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::mpsc;
 
-use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+use webview2_com::Microsoft::Web::WebView2::Win32::{
+    ICoreWebView2, COREWEBVIEW2_WEB_ERROR_STATUS, COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
+};
 use webview2_com::{ContentLoadingEventHandler, NavigationCompletedEventHandler};
-use windows::core::{HSTRING, PCWSTR};
+use windows::core::{Interface, HSTRING, PCWSTR};
 
 use crate::engine::{EngineError, EngineResult};
 
@@ -24,10 +26,28 @@ pub(super) fn navigate_and_wait(
     primitive: &'static str,
 ) -> EngineResult<()> {
     let (tx, rx) = mpsc::channel();
-    let completed = NavigationCompletedEventHandler::create(Box::new(move |_, _| {
-        let _ = tx.send(());
-        Ok(())
-    }));
+    // How the navigation ended: `None` for success, else WebView2's error status.
+    let outcome: Rc<Cell<Option<i32>>> = Rc::new(Cell::new(None));
+    let completed = {
+        let outcome = outcome.clone();
+        NavigationCompletedEventHandler::create(Box::new(move |_, args| {
+            if let Some(a) = args {
+                let mut ok = windows::core::BOOL::default();
+                let _ = unsafe { a.IsSuccess(&raw mut ok) };
+                if !ok.as_bool() {
+                    let mut status = COREWEBVIEW2_WEB_ERROR_STATUS::default();
+                    let _ = unsafe { a.WebErrorStatus(&raw mut status) };
+                    outcome.set(Some(status.0));
+                }
+            }
+            let _ = tx.send(());
+            Ok(())
+        }))
+    };
+    // A navigation that turns into a download ends unsuccessfully too, but
+    // the page is unchanged and the file is on its way: not a failure.
+    let downloaded = Rc::new(Cell::new(false));
+    let download_token = watch_downloads(web_view, downloaded.clone());
     let committed = Rc::new(Cell::new(false));
     let loading = {
         let committed = committed.clone();
@@ -57,10 +77,39 @@ pub(super) fn navigate_and_wait(
 
     // Unsubscribe whatever happened, so a failed navigation does not
     // leave handlers on the page for every later one.
+    unwatch_downloads(web_view, download_token);
     unsafe {
         let _ = web_view.remove_ContentLoading(loading_token);
         web_view.remove_NavigationCompleted(completed_token)
     }
     .map_err(|e| EngineError::Other(format!("remove_NavigationCompleted: {e}")))?;
-    waited
+    waited?;
+    // A navigation replaced by another one is cancelled, not failed.
+    match outcome.get() {
+        Some(status) if !downloaded.get() && status != COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED.0 => {
+            Err(EngineError::Other(format!("navigation failed: web error status {status}")))
+        }
+        _ => Ok(()),
+    }
+}
+
+/// Set `flag` when a download starts on `web_view`. Returns the handler token.
+fn watch_downloads(web_view: &ICoreWebView2, flag: Rc<Cell<bool>>) -> Option<i64> {
+    use webview2_com::DownloadStartingEventHandler;
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_4;
+    let v4 = web_view.cast::<ICoreWebView2_4>().ok()?;
+    let handler = DownloadStartingEventHandler::create(Box::new(move |_, _| {
+        flag.set(true);
+        Ok(())
+    }));
+    let mut token = 0i64;
+    unsafe { v4.add_DownloadStarting(&handler, &raw mut token) }.ok()?;
+    Some(token)
+}
+
+fn unwatch_downloads(web_view: &ICoreWebView2, token: Option<i64>) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2_4;
+    if let (Some(t), Ok(v4)) = (token, web_view.cast::<ICoreWebView2_4>()) {
+        let _ = unsafe { v4.remove_DownloadStarting(t) };
+    }
 }

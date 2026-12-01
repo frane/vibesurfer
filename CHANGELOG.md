@@ -21,6 +21,7 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ### Fixed
 - An aborted request on macOS (route abort, or a proxy failure) no longer looks like a response to a same-origin `fetch`: the abort sent a `200` head before closing, and `fetch` resolves on the head, so only reading the body failed. It now sends a redirect back to the proxy, which drops it, and `fetch` rejects. Cross-origin fetches hid this, since CORS rejected the `200`.
+- A navigation that fails (unreachable host, offline, an aborted document) is an error on Linux and Windows too, as on macOS. WebKitGTK ends a failed load with `Finished` after `load-failed`, and that overwrote the failure; WebView2's completion status was not read. A navigation that turns into a download, or that another navigation replaces, still succeeds.
 - `vs serve --stop` returns once the daemon process has exited, not only once its socket is gone, and an auto-spawn that loses the instance lock to a daemon on its way out starts another. Commands run right after a stop could wait out the 60 s start budget and fail.
 
 ## [0.2.22] - 2026-11-27

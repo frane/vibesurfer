@@ -104,8 +104,11 @@ impl Engine for WpeBackend {
         let slot: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
         let slot_for_signal = slot.clone();
         let signal_id = web_view.connect_load_changed(move |_view, event| {
-            if event == LoadEvent::Finished {
-                *slot_for_signal.borrow_mut() = Some(Ok(()));
+            // A failed load also ends with `Finished`, after `load-failed`:
+            // keep the failure.
+            let mut s = slot_for_signal.borrow_mut();
+            if event == LoadEvent::Finished && s.is_none() {
+                *s = Some(Ok(()));
             }
         });
         let slot_fail = slot.clone();
