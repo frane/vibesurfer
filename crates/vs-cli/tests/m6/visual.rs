@@ -29,6 +29,44 @@ fn cell_capture() {
     }
 }
 
+/// Width and height from a PNG's IHDR.
+fn png_size(path: &str) -> (u32, u32) {
+    let b = std::fs::read(path.trim()).expect("read capture");
+    let n = |i: usize| u32::from_be_bytes([b[i], b[i + 1], b[i + 2], b[i + 3]]);
+    (n(16), n(20))
+}
+
+// 31a. vs_capture --scale / --clip: at the page's device scale, and a box in CSS px.
+#[test]
+fn cell_capture_scales_and_clips() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let (s, page, _t) = open_fixture(&ctx, "/static.html");
+        let session = format!("--session={s}");
+        assert_ok(
+            "viewport",
+            &ctx.vs(&["viewport", &page, "400x300", "--dpr=1", &session]),
+        );
+        let r = ctx.vs(&["capture", &page, "--scale=1", &session]);
+        assert_ok("scaled", &r);
+        assert_eq!(png_size(body_rest(&r).lines().next().unwrap_or("")).0, 400);
+        let r = ctx.vs(&[
+            "capture",
+            &page,
+            "--scale=1",
+            "--clip=10,10,120,80",
+            &session,
+        ]);
+        assert_ok("clipped", &r);
+        assert_eq!(
+            png_size(body_rest(&r).lines().next().unwrap_or("")),
+            (120, 80)
+        );
+        let r = ctx.vs(&["capture", &page, "--clip=1,2,0,4", &session]);
+        assert!(r.stdout.contains("BAD_REQUEST"), "{}", r.stdout);
+    }
+}
+
 // 31b. vs_capture — back-to-back captures after eval/viewport must not
 // wedge on the snapshot's wait-for-screen-update. Reproduces the
 // sequential-automation TIMEOUT bug (offscreen window never paints

@@ -245,6 +245,13 @@ pub enum Command {
         /// screenshot inline; the on-disk PNG is still written.
         #[arg(long, alias = "b64")]
         base64: bool,
+        /// Scale the image to this device pixel ratio of the page's CSS
+        /// width (test clients: Playwright screenshots).
+        #[arg(long)]
+        scale: Option<f64>,
+        /// Crop to a box in CSS px: `x,y,w,h`.
+        #[arg(long)]
+        clip: Option<String>,
     },
     /// 16b. Save a file out of a page. With a URL, the page fetches it
     ///     with its own session cookies (relative URLs resolve against

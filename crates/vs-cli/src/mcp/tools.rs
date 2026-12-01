@@ -116,6 +116,8 @@ pub fn build_cli(name: &str, args: &Value) -> Result<(Cli, CallOpts)> {
             full_page: opt_bool(args, "full_page").unwrap_or(false),
             // Default base64 ON over MCP — agents need bytes inline.
             base64: opt_bool(args, "base64").unwrap_or(true),
+            scale: None,
+            clip: None,
         },
         "vs_download" => Command::Download {
             page: req_str(args, "page")?,

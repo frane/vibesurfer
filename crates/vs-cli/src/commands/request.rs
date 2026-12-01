@@ -238,6 +238,8 @@ impl Command {
                 r,
                 full_page,
                 base64: _,
+                scale,
+                clip,
             } => {
                 // `clean` is handled locally in dispatch.rs before any
                 // wire call, so by here we're taking a screenshot and a
@@ -257,6 +259,12 @@ impl Command {
                 }
                 if *full_page {
                     req = req.flag("full-page");
+                }
+                if let Some(s) = scale {
+                    req = req.flag_value("scale", s.to_string());
+                }
+                if let Some(c) = clip {
+                    req = req.flag_value("clip", c.clone());
                 }
                 req
             }

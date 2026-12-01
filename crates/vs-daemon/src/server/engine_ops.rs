@@ -78,7 +78,29 @@ pub(super) fn handle_capture(daemon: &Daemon, req: &Request) -> String {
     } else {
         CaptureScope::Viewport
     };
-    match daemon.capture(&session_id, &page_id, scope) {
+    // Test clients: at the page's device scale, optionally a CSS-px box.
+    let clip = match flag_value(req, "clip").map(|c| c.parse::<crate::daemon::Clip>()) {
+        Some(Ok(c)) => Some(c),
+        Some(Err(msg)) => {
+            return format_error(ErrorCode::BadRequest, vec![format!("vs_capture: {msg}")])
+        }
+        None => None,
+    };
+    let scale = match flag_value(req, "scale").map(|s| s.parse::<f64>()) {
+        Some(Ok(s)) if s > 0.0 => Some(s),
+        Some(_) => {
+            return format_error(
+                ErrorCode::BadRequest,
+                vec!["vs_capture: bad --scale".into()],
+            )
+        }
+        None => clip.map(|_| 1.0),
+    };
+    let shot = match scale {
+        Some(dpr) => daemon.capture_scaled(&session_id, &page_id, scope, dpr, clip),
+        None => daemon.capture(&session_id, &page_id, scope),
+    };
+    match shot {
         Ok(CaptureResponse { path, token }) => {
             format!("{}{}\n", ResponseHead::ok(token).encode(), path.display())
         }

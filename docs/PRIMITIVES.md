@@ -183,6 +183,12 @@ capture a specific element, or `--full-page` for the entire page. The
 binary lands at a daemon-chosen path; the response carries the path,
 not the bytes.
 
+For test clients, `--scale=<dpr>` writes the image at that device scale
+of the page's CSS width (the engine captures at the screen's backing
+scale; a whole multiple of `dpr` is box-downscaled), as Playwright's
+screenshots are, and `--clip=x,y,w,h` crops it to a box in CSS px
+(scale 1 unless given).
+
 ## 16b. `vs_download <page> [url] [--dest=P] [--list] [--id=N] [--timeout-ms=N]`
 
 Save a file out of a page. Like `vs_capture`, the response carries the

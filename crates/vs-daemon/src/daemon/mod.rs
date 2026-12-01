@@ -13,6 +13,7 @@
 //! is protected by `std::sync::Mutex`.
 
 mod audit;
+mod capture_post;
 mod clock;
 mod emulate;
 mod mobile;
@@ -49,6 +50,7 @@ use crate::error::{DaemonError, Result};
 use crate::page_state::PageState;
 
 pub(crate) use audit::AuditCtx;
+pub use capture_post::Clip;
 pub use responses::{
     ActCall, ActResponse, AnnotateResponse, AuthClearResponse, AuthListResponse, AuthLoadResponse,
     AuthSaveResponse, CaptureResponse, CloseResponse, DownloadListResponse, DownloadResponse,
