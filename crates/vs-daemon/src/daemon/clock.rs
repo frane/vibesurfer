@@ -27,6 +27,13 @@ const KINDS: &[&str] = &[
 /// Ops later documents replay.
 const PERSIST: &[&str] = &["install", "fixed", "system"];
 
+/// Whether `scripts` install the clock (an `install` op among them).
+fn installs(scripts: &[String]) -> bool {
+    scripts
+        .iter()
+        .any(|s| s.contains(r#"__tsClock"#) && s.contains(r#"({"kind":"install""#))
+}
+
 impl Daemon {
     pub fn clock(&self, session_id: &str, page_id: Option<&str>, op: &Value) -> Result<()> {
         let shown = op.to_string();
@@ -52,6 +59,22 @@ impl Daemon {
                 let s = sessions
                     .get_mut(session_id)
                     .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
+                // Pausing a clock nobody installed installs it first, as Playwright does.
+                if kind == "pauseAt" {
+                    let installed = match page_id {
+                        Some(id) => s.pages.get(id).is_some_and(|p| installs(&p.init_scripts)),
+                        None => installs(&s.emulation_scripts),
+                    };
+                    if !installed {
+                        drop(sessions);
+                        self.clock(
+                            session_id,
+                            page_id,
+                            &serde_json::json!({ "kind": "install" }),
+                        )?;
+                        return self.clock(session_id, page_id, op);
+                    }
+                }
                 if persist && page_id.is_none() {
                     s.emulation_scripts.push(script.clone());
                 }

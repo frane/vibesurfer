@@ -51,5 +51,25 @@ fn cell_clock_drives_date_and_timers() {
         assert!(eval(&ctx, &page, &s, "new Date().toISOString()").starts_with("2024-02-02T09:00:"));
         let r = ctx.vs(&["clock", r#"{"kind":"sideways"}"#, &s]);
         assert!(r.stdout.contains("BAD_REQUEST"), "{}", r.stdout);
+
+        // pauseAt on a page whose clock nobody installed installs it first.
+        let r = ctx.vs(&["session-open"]);
+        assert_ok("second session", &r);
+        let s2 = format!("--session={}", body_first(&r));
+        let r = ctx.vs(&["open", &ctx.url("/static.html"), &s2]);
+        assert_ok("open 2", &r);
+        let p2 = body_first(&r);
+        // 2030-01-01T00:00:00Z
+        assert_ok(
+            "pauseAt",
+            &ctx.vs(&[
+                "clock",
+                r#"{"kind":"pauseAt","time":1893456000000}"#,
+                "--page",
+                &p2,
+                &s2,
+            ]),
+        );
+        assert_eq!(eval(&ctx, &p2, &s2, "String(Date.now())"), "1893456000000");
     }
 }
