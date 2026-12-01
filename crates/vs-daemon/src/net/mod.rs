@@ -450,6 +450,16 @@ pub enum FetchError {
     Network(String),
 }
 
+/// One HTTP exchange from the daemon itself (`vs_request`), not
+/// through a session's proxy: status, reason, headers, body.
+pub(crate) fn fetch_direct(
+    mitm: &Mitm,
+    req: &ProxyRequest,
+    insecure: bool,
+) -> io::Result<(u16, String, Headers, Vec<u8>)> {
+    proxy::fetch_full(mitm, req, true, insecure)
+}
+
 /// `res <id> <status> <url> <reason>` plus header lines; the shape
 /// `vs_net_poll` and `vs_net_fetch` share.
 #[must_use]

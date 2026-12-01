@@ -616,6 +616,21 @@ pub enum Command {
         #[arg(long)]
         page: Option<String>,
     },
+    /// HTTP from the daemon (Playwright's API requests). `fetch <JSON>`
+    /// ({method, url, headers, body (base64), maxRedirects}) follows
+    /// redirects with the cookies of `--page`'s session or of the named
+    /// `--jar`; `jar <name> list|clear|drop` reads or drops a jar.
+    #[command(name = "request")]
+    ApiRequest {
+        /// `fetch` or `jar`.
+        op: String,
+        /// The request JSON, or the jar name and its operation.
+        args: Vec<String>,
+        #[arg(long)]
+        page: Option<String>,
+        #[arg(long)]
+        jar: Option<String>,
+    },
     /// Record a page to an H.264 MP4 (real-time openh264, plays
     /// everywhere). `start` spawns a background capture at `--fps`;
     /// `stop` flushes and writes the file. Both print the output path.

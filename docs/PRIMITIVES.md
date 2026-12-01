@@ -491,6 +491,29 @@ is done by the proxy, so every field but `timezoneId`, `hasTouch`,
 `--intercept` session. An offline request appears on the stream as `req`
 then `fail net::ERR_INTERNET_DISCONNECTED`. Flag `emulate` in `vs_status`.
 
+## 19e. `vs_request`: HTTP from the daemon
+
+Playwright's API requests (`page.request`, `request.newContext`) for
+test clients, so a client needs no HTTP stack of its own.
+
+```
+vs_request fetch <base64 JSON> --session=<s> [--page=<p> | --jar=<name>]
+vs_request jar <name> list|set <base64 JSON>|clear|drop
+```
+
+The JSON is `{method, url, headers, body, maxRedirects,
+ignoreHttpsErrors}`: `url` absolute, `headers` an object or a list of
+pairs, `body` base64, `maxRedirects` 20 by default (0 returns the first
+response). Redirects are followed in the daemon; a 303, or a 301/302
+after a POST, continues as a GET. Cookies come from and go back to a
+jar at every hop: with `--page`, the session's own jar, so the page and
+the request share cookies both ways; with `--jar`, a named in-memory jar
+that lives until `drop`; with neither, none. A `Cookie` header in the
+request replaces the jar's. The reply is the `vs_net_fetch` shape:
+`res 0 <status> <final url> <reason>`, `h` lines, `body <base64>`.
+`jar` answers with the jar as a JSON cookie list (`vs_cookies`' shape).
+Flag `request` in `vs_status`.
+
 ---
 
 ## M5.5 amendments

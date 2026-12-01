@@ -14,6 +14,7 @@
 
 pub mod captures;
 pub mod config;
+pub(crate) mod cookie;
 pub mod daemon;
 pub mod dispatch;
 pub mod error;

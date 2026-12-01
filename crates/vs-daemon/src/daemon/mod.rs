@@ -30,6 +30,7 @@ pub mod pending;
 pub(crate) mod popups;
 pub(crate) mod reaper;
 mod record;
+pub(crate) mod request;
 mod store_ops;
 pub mod webentry;
 
@@ -122,6 +123,8 @@ pub(crate) struct Inner {
     /// Where the intercept CA is kept; `None` keeps it in memory.
     pub(crate) intercept_ca_dir: Option<std::path::PathBuf>,
     pub(crate) mitm: Mutex<Option<Arc<crate::net::Mitm>>>,
+    /// `vs_request --jar` cookie jars, by name (`request.newContext`).
+    pub(crate) api_jars: Mutex<HashMap<String, Vec<vs_engine_webkit::CookieData>>>,
     /// Popup events the engine has raised and the daemon has handled;
     /// see `daemon::popups`.
     pub(crate) popups: popups::Counters,
@@ -146,6 +149,7 @@ impl Daemon {
                 recorders: Mutex::new(HashMap::new()),
                 intercept_ca_dir: None,
                 mitm: Mutex::new(None),
+                api_jars: Mutex::new(HashMap::new()),
                 popups: popups::Counters::default(),
             }),
         }

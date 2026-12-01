@@ -37,6 +37,7 @@ mod locate;
 mod memory;
 mod net;
 mod pointer;
+mod request;
 mod visual;
 mod wait;
 mod webentry;

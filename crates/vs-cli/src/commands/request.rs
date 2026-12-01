@@ -686,6 +686,33 @@ impl Command {
                 }
                 r
             }
+            Self::ApiRequest {
+                op,
+                args,
+                page,
+                jar,
+            } => {
+                use base64::Engine as _;
+                let mut r = Request::new("vs_request").arg(op.clone());
+                for (i, a) in args.iter().enumerate() {
+                    // The fetch JSON travels as base64.
+                    r = r.arg(if op == "fetch" && i == 0 {
+                        base64::engine::general_purpose::STANDARD.encode(a)
+                    } else {
+                        a.clone()
+                    });
+                }
+                if op == "fetch" {
+                    r = r.flag_value("session", require_session(session_id)?);
+                }
+                if let Some(p) = page {
+                    r = r.flag_value("page", p.clone());
+                }
+                if let Some(j) = jar {
+                    r = r.flag_value("jar", j.clone());
+                }
+                r
+            }
             Self::Serve { .. } => {
                 anyhow::bail!("vs_serve is local; route via main, not the wire dispatcher");
             }
