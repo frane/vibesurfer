@@ -119,6 +119,14 @@ impl Daemon {
                 .is_some_and(|a| a.iter().any(|e| e["t"] == "domcontentloaded"));
             if loaded {
                 self.mobile_document(&session_id, &page_id, handle);
+                if self.emulates_media(&session_id, &page_id) {
+                    // Off the pump: it fetches the sheets over the network.
+                    let d = self.clone();
+                    let (s, p) = (session_id.clone(), page_id.clone());
+                    let _ = std::thread::Builder::new()
+                        .name("vs-sheets".into())
+                        .spawn(move || d.adopt_sheets(&s, &p, handle));
+                }
             }
             for (key, tag) in [("ev", "ev"), ("q", "rq")] {
                 if let Some(items) = got

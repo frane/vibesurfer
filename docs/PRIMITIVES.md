@@ -478,7 +478,7 @@ JSON object; each call merges into what the session has.
 | `offline` | `navigator.onLine`; every request fails |
 | `extraHTTPHeaders` | set on every request |
 | `httpCredentials` | `Authorization: Basic` to `origin` (or every origin) |
-| `colorScheme`, `reducedMotion`, `forcedColors`, `contrast`, `media` | `matchMedia` and the page's readable `@media` rules |
+| `colorScheme`, `reducedMotion`, `forcedColors`, `contrast`, `media` | `matchMedia` and the page's `@media` rules; a sheet from another origin, which the page cannot read, is fetched with the session's cookies and replaced by a readable copy |
 
 `--page=<id>` sets the media features for one page, over the session's
 (`page.emulateMedia`); it takes no other field.

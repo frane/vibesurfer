@@ -170,7 +170,8 @@ impl Daemon {
             if let Some(k) = cfg.keys().find(|k| !KNOWN.contains(&k.as_str())) {
                 return Err(bad(format!("unknown option {k}")));
             }
-            let (scripts, pages): (Vec<String>, Vec<PageHandle>) = {
+            let media = cfg.keys().any(|k| MEDIA.contains(&k.as_str()));
+            let (scripts, pages): (Vec<String>, Vec<(String, PageHandle)>) = {
                 let mut sessions = self.inner.sessions.lock().expect("poisoned");
                 let s = sessions.get_mut(session_id).ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
                 if let Some(k) = cfg.keys().find(|k| FIXED.contains(&k.as_str())) {
@@ -199,12 +200,12 @@ impl Daemon {
                     .values_mut()
                     .filter_map(|p| {
                         p.init_scripts.extend(scripts.iter().cloned());
-                        p.engine_handle
+                        p.engine_handle.map(|h| (p.id.clone(), h))
                     })
                     .collect();
                 (scripts, pages)
             };
-            self.install(&pages, &scripts)
+            self.install(session_id, &pages, &scripts, media)
         })
     }
 
@@ -250,16 +251,30 @@ impl Daemon {
                 p.init_scripts.push(script.clone());
                 (script, p.engine_handle)
             };
-            self.install(&handle.into_iter().collect::<Vec<_>>(), &[script])
+            let pages: Vec<(String, PageHandle)> = handle
+                .map(|h| (page_id.to_string(), h))
+                .into_iter()
+                .collect();
+            self.install(session_id, &pages, &[script], true)
         })
     }
 
-    /// Add `scripts` to later documents of `pages` and run them in the open ones.
-    fn install(&self, pages: &[PageHandle], scripts: &[String]) -> Result<()> {
-        for &handle in pages {
+    /// Add `scripts` to later documents of `pages` and run them in the
+    /// open ones; with `media`, adopt their unreadable stylesheets too.
+    fn install(
+        &self,
+        session_id: &str,
+        pages: &[(String, PageHandle)],
+        scripts: &[String],
+        media: bool,
+    ) -> Result<()> {
+        for (page_id, handle) in pages {
             for script in scripts {
-                self.inner.engine.add_init_script(handle, script)?;
-                let _ = self.inner.engine.eval_js(handle, script);
+                self.inner.engine.add_init_script(*handle, script)?;
+                let _ = self.inner.engine.eval_js(*handle, script);
+            }
+            if media {
+                self.adopt_sheets(session_id, page_id, *handle);
             }
         }
         Ok(())

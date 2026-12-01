@@ -50,6 +50,42 @@ fn cell_emulate_is_mobile_follows_the_viewport_tag() {
     }
 }
 
+/// Media features reach a stylesheet from another origin, whose rules
+/// the page cannot read: the daemon adopts a readable copy.
+#[test]
+fn cell_emulate_media_reaches_a_cross_origin_sheet() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open", "--intercept"]);
+        assert_ok("session-open --intercept", &r);
+        let s = body_first(&r);
+        let r = sv(&ctx, &s, &["open", &ctx.url("/media-sheet.html")]);
+        assert_ok("open", &r);
+        let page = body_first(&r);
+        let bg = "getComputedStyle(document.body).backgroundColor";
+        let wait_for = |want: &str| {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+            loop {
+                let got = eval(&ctx, &s, &page, bg);
+                if got == want || std::time::Instant::now() > deadline {
+                    return got;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(100));
+            }
+        };
+        assert_eq!(wait_for("rgb(255, 255, 255)"), "rgb(255, 255, 255)");
+        assert_ok(
+            "dark",
+            &sv(
+                &ctx,
+                &s,
+                &["emulate", r#"{"colorScheme":"dark"}"#, "--page", &page],
+            ),
+        );
+        assert_eq!(wait_for("rgb(0, 0, 0)"), "rgb(0, 0, 0)");
+    }
+}
+
 #[test]
 fn cell_emulate_sets_page_and_request_options() {
     for _ in each_available_backend() {
