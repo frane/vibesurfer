@@ -275,6 +275,8 @@ impl Daemon {
                 Some(h) => self.inner.engine.load_html(engine_handle, url, h)?,
                 None => self.inner.engine.navigate(engine_handle, url)?,
             }
+            // Not every document reports its load to the pump (data: URLs).
+            self.mobile_document(session_id, page_id, engine_handle);
 
             let tree = self.inner.engine.snapshot(engine_handle)?;
             let token = tokens::compute(&tree, &url_owned, page_id);

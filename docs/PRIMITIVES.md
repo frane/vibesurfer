@@ -471,6 +471,7 @@ JSON object; each call merges into what the session has.
 | `locale` | `navigator.language`, Intl defaults, `Accept-Language` |
 | `timezoneId` | `Date` local time and Intl's default zone |
 | `hasTouch` | `ontouchstart`, coarse pointer media features |
+| `isMobile` | layout as wide as the viewport tag asks (980 px without one), zoomed to the screen; locator clicks scale |
 | `javaScriptEnabled: false` | documents get `script-src 'none'` |
 | `bypassCSP` | documents lose their CSP headers |
 | `geolocation`, `permissions` | `navigator.geolocation`, `navigator.permissions` |
@@ -482,7 +483,7 @@ JSON object; each call merges into what the session has.
 `--page=<id>` sets the media features for one page, over the session's
 (`page.emulateMedia`); it takes no other field.
 
-The first six are set before the session opens pages, as Playwright
+The first seven are set before the session opens pages, as Playwright
 fixes them at context creation (`BAD_REQUEST` after). The page side runs
 at the start of every document, the open ones included; the request side
 is done by the proxy, so every field but `timezoneId`, `hasTouch`,

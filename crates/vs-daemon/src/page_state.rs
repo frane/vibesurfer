@@ -47,6 +47,9 @@ pub struct PageState {
     pub init_scripts: Vec<String>,
     /// `vs_emulate --page` media features, over the session's.
     pub media: serde_json::Map<String, serde_json::Value>,
+    /// Page zoom set for `isMobile`, and the document it was worked out for.
+    pub zoom: f64,
+    pub zoom_for: String,
 }
 
 impl PageState {
@@ -64,6 +67,8 @@ impl PageState {
             mutate_lock: Arc::new(Mutex::new(())),
             init_scripts: Vec::new(),
             media: serde_json::Map::new(),
+            zoom: 1.0,
+            zoom_for: String::new(),
         }
     }
 
@@ -83,6 +88,8 @@ impl PageState {
             mutate_lock: Arc::new(Mutex::new(())),
             init_scripts: Vec::new(),
             media: serde_json::Map::new(),
+            zoom: 1.0,
+            zoom_for: String::new(),
         }
     }
 

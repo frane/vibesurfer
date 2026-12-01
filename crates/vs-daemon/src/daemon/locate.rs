@@ -47,6 +47,9 @@ impl Daemon {
         self.audit_call(ctx, |ctx| {
             self.require_session(session_id)?;
             let handle = self.engine_handle_for(session_id, page_id)?;
+            // A document rewritten in place (document.open) reports no
+            // load; a mobile page's layout is checked before it is read.
+            self.mobile_check(session_id, page_id, handle);
             let deadline = Instant::now() + PENDING_BUDGET;
             let r = self.engine_reply(
                 handle,
@@ -119,6 +122,7 @@ impl Daemon {
         found: Value,
         deadline: Instant,
     ) -> Result<(Value, (StateToken, ViewForm))> {
+        let click = self.mobile_click(session_id, page_id, handle, click)?;
         let mut reply = found;
         let mut clicks = 0u32;
         // The page as the click left it (URL, iframes, service worker):

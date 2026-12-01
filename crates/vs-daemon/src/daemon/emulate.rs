@@ -27,6 +27,7 @@ const FIXED: &[&str] = &[
     "hasTouch",
     "javaScriptEnabled",
     "bypassCSP",
+    "isMobile",
 ];
 /// Fields the page script reads.
 const PAGE: &[&str] = &[
@@ -55,6 +56,7 @@ const KNOWN: &[&str] = &[
     "hasTouch",
     "javaScriptEnabled",
     "bypassCSP",
+    "isMobile",
     "geolocation",
     "permissions",
     "offline",

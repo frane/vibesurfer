@@ -81,22 +81,23 @@ impl Daemon {
     /// One pump pass: drain every events page of every events session.
     /// With `downloads`, also report the files pages saved since the last look.
     fn pump(&self, downloads: Option<&mut HashMap<String, HashSet<u64>>>) {
-        let targets: Vec<(String, PageHandle, Arc<SessionNet>)> = {
+        let targets: Vec<(String, String, PageHandle, Arc<SessionNet>)> = {
             let sessions = self.inner.sessions.lock().expect("poisoned");
             sessions
-                .values()
-                .filter(|s| s.events)
-                .filter_map(|s| s.net.clone().map(|net| (s, net)))
-                .flat_map(|(s, net)| {
+                .iter()
+                .filter(|(_, s)| s.events)
+                .filter_map(|(sid, s)| s.net.clone().map(|net| (sid, s, net)))
+                .flat_map(|(sid, s, net)| {
                     s.pages.values().filter_map(move |p| {
-                        p.engine_handle.map(|h| (p.id.clone(), h, net.clone()))
+                        p.engine_handle
+                            .map(|h| (sid.clone(), p.id.clone(), h, net.clone()))
                     })
                 })
                 .collect()
         };
         if let Some(seen) = downloads {
-            seen.retain(|page, _| targets.iter().any(|(p, _, _)| p == page));
-            for (page_id, handle, net) in &targets {
+            seen.retain(|page, _| targets.iter().any(|(_, p, _, _)| p == page));
+            for (_, page_id, handle, net) in &targets {
                 self.report_downloads(
                     page_id,
                     *handle,
@@ -105,13 +106,20 @@ impl Daemon {
                 );
             }
         }
-        for (page_id, handle, net) in targets {
+        for (session_id, page_id, handle, net) in targets {
             let Ok(EvalResult::Ok { value, .. }) = self.inner.engine.eval_js(handle, TAKE) else {
                 continue;
             };
             let Ok(Value::Object(got)) = serde_json::from_str::<Value>(&value) else {
                 continue;
             };
+            let loaded = got
+                .get("ev")
+                .and_then(Value::as_array)
+                .is_some_and(|a| a.iter().any(|e| e["t"] == "domcontentloaded"));
+            if loaded {
+                self.mobile_document(&session_id, &page_id, handle);
+            }
             for (key, tag) in [("ev", "ev"), ("q", "rq")] {
                 if let Some(items) = got
                     .get(key)

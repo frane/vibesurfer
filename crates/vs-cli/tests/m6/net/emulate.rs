@@ -22,6 +22,34 @@ fn eval(ctx: &TestContext, s: &str, page: &str, expr: &str) -> String {
     }
 }
 
+/// `isMobile`: a page without a viewport tag is laid out 980 px wide and
+/// zoomed to the screen; `width=device-width` lays it out at the screen.
+#[test]
+fn cell_emulate_is_mobile_follows_the_viewport_tag() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open", "--intercept"]);
+        assert_ok("session-open --intercept", &r);
+        let s = body_first(&r);
+        assert_ok(
+            "mobile",
+            &sv(&ctx, &s, &["emulate", r#"{"isMobile":true}"#]),
+        );
+        let r = sv(&ctx, &s, &["open", &purl(&ctx, "/echo-headers")]);
+        assert_ok("open", &r);
+        let page = body_first(&r);
+        assert_ok("viewport", &sv(&ctx, &s, &["viewport", &page, "390x664"]));
+        assert_ok(
+            "reload",
+            &sv(&ctx, &s, &["goto", &page, &purl(&ctx, "/echo-headers")]),
+        );
+        assert_eq!(eval(&ctx, &s, &page, "window.innerWidth"), "980");
+        let tagged = "data:text/html,<meta name=viewport content=width=device-width><p>m</p>";
+        assert_ok("tagged", &sv(&ctx, &s, &["goto", &page, tagged]));
+        assert_eq!(eval(&ctx, &s, &page, "window.innerWidth"), "390");
+    }
+}
+
 #[test]
 fn cell_emulate_sets_page_and_request_options() {
     for _ in each_available_backend() {
