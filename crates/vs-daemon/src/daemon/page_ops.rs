@@ -342,7 +342,7 @@ impl Daemon {
         // hardcoded daemon version). Always first, both modes.
         writeln!(
             out,
-            "daemon\tversion={}\tproto=1\tflags=actDeltas,clickVia,wheel,cookies,clickOptions,zoom,webm,drop,locate,events,emulate,request,clock,aria",
+            "daemon\tversion={}\tproto=1\tflags=actDeltas,clickVia,wheel,cookies,clickOptions,zoom,webm,drop,locate,events,emulate,request,clock,aria,har",
             env!("CARGO_PKG_VERSION")
         )
         .ok();

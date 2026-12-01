@@ -249,15 +249,30 @@ fn exchange(
         abort(conn.get_mut(), plain_abort);
         return Ok(());
     }
+    // A HAR being replayed answers before any route.
+    let replayed = net.har_answer(req);
     // Held before it is announced, so an immediate decision finds it.
-    let parked = net.routing().then(|| net.park(id, req));
+    let parked = (replayed.is_none() && net.routing()).then(|| net.park(id, req));
     net.ev_request(id, req, kind);
-    let decision = match parked {
-        Some(rx) => {
+    let decision = match (replayed, parked) {
+        (
+            Some(super::har::Replayed::Fulfill {
+                status,
+                headers,
+                body,
+            }),
+            _,
+        ) => Decision::Fulfill {
+            status,
+            headers,
+            body,
+        },
+        (Some(super::har::Replayed::Abort), _) => Decision::Abort("net::ERR_FAILED".into()),
+        (None, Some(rx)) => {
             let gone = || browser_gone(conn.get_ref().sock());
             net.hold(id, &rx, &gone)
         }
-        None => Decision::Continue(Overrides::default()),
+        (None, None) => Decision::Continue(Overrides::default()),
     };
     match decision {
         Decision::Abort(error) => {

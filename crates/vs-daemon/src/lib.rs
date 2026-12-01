@@ -26,6 +26,7 @@ pub mod redact;
 pub mod server;
 pub mod tokens;
 pub mod transport;
+pub(crate) mod zip;
 
 pub use daemon::{
     ActCall, ActResponse, AnnotateResponse, AuthClearResponse, AuthListResponse, AuthLoadResponse,

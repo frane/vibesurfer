@@ -19,6 +19,7 @@
 
 mod classify;
 pub mod emulate;
+pub mod har;
 pub(crate) mod http;
 mod proxy;
 #[cfg(test)]
@@ -142,6 +143,10 @@ pub struct SessionNet {
     insecure: AtomicBool,
     /// What `vs_emulate` does to requests and documents.
     emulation: Mutex<emulate::NetEmulation>,
+    /// `vs_net_har record`: the exchanges being written.
+    har_record: Mutex<Option<har::HarRecorder>>,
+    /// `vs_net_har replay`: HAR files answering requests, newest first.
+    har_replay: Mutex<Vec<har::HarReplay>>,
 }
 
 impl SessionNet {
@@ -151,6 +156,44 @@ impl SessionNet {
 
     fn emulation(&self) -> emulate::NetEmulation {
         self.emulation.lock().expect("poisoned").clone()
+    }
+
+    /// Start recording exchanges; a recording already running is saved first.
+    pub(crate) fn har_start(&self, rec: har::HarRecorder) -> io::Result<()> {
+        let old = self.har_record.lock().expect("poisoned").replace(rec);
+        if let Some(old) = old {
+            old.save()?;
+        }
+        Ok(())
+    }
+
+    /// Stop recording and write the file. Returns its path, if one was recording.
+    pub(crate) fn har_stop(&self) -> io::Result<Option<std::path::PathBuf>> {
+        let rec = self.har_record.lock().expect("poisoned").take();
+        rec.map(|r| r.save()).transpose()
+    }
+
+    /// Answer requests from a HAR, ahead of the ones added before.
+    pub(crate) fn har_replay(&self, replay: har::HarReplay) {
+        self.har_replay.lock().expect("poisoned").insert(0, replay);
+    }
+
+    pub(crate) fn har_replay_clear(&self) {
+        self.har_replay.lock().expect("poisoned").clear();
+    }
+
+    fn har_answer(&self, req: &ProxyRequest) -> Option<har::Replayed> {
+        self.har_replay
+            .lock()
+            .expect("poisoned")
+            .iter()
+            .find_map(|r| r.answer(req))
+    }
+
+    fn har_with(&self, f: impl FnOnce(&mut har::HarRecorder)) {
+        if let Some(r) = self.har_record.lock().expect("poisoned").as_mut() {
+            f(r);
+        }
     }
 
     /// Stop (or resume) checking upstream certificates.
@@ -172,6 +215,8 @@ impl SessionNet {
             mitm,
             insecure: AtomicBool::new(false),
             emulation: Mutex::new(emulate::NetEmulation::default()),
+            har_record: Mutex::new(None),
+            har_replay: Mutex::new(Vec::new()),
             next_id: AtomicU64::new(1),
             route: AtomicBool::new(false),
             closed: AtomicBool::new(false),
@@ -199,6 +244,10 @@ impl SessionNet {
     pub fn shutdown(&self) {
         if self.closed.swap(true, Ordering::SeqCst) {
             return;
+        }
+        // A HAR still recording is written as the session ends.
+        if let Err(e) = self.har_stop() {
+            tracing::warn!(error = %e, "HAR not written");
         }
         self.set_route(false);
         // Wake the blocking accept so the thread sees `closed`.
@@ -396,12 +445,14 @@ impl SessionNet {
             let _ = writeln!(s, "body {}", B64.encode(&req.body));
         }
         self.push(s);
+        self.har_with(|r| r.request(id, req));
     }
 
     fn ev_response(&self, id: u64, status: u16, reason: &str, url: &str, headers: &Headers) {
         let mut s = format!("res {id} {status} {} {}\n", one_line(url), one_line(reason));
         push_headers(&mut s, headers);
         self.push(s);
+        self.har_with(|r| r.response(id, status, reason, headers));
     }
 
     /// A response a service worker built or took from its cache, as
@@ -412,6 +463,7 @@ impl SessionNet {
 
     fn ev_finished(&self, id: u64, size: u64) {
         self.push(format!("fin {id} size={size}\n"));
+        self.har_with(|r| r.finished(id));
     }
 
     fn ev_failed(&self, id: u64, error: &str) {
@@ -419,6 +471,7 @@ impl SessionNet {
     }
 
     fn keep_body(&self, id: u64, body: Vec<u8>) {
+        self.har_with(|r| r.body(id, &body));
         if body.len() > BODY_CACHE_BYTES {
             return;
         }

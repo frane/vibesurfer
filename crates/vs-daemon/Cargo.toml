@@ -36,6 +36,8 @@ webpki-roots = "1.0.12"
 time = "0.3"
 image = { version = "0.25", default-features = false, features = ["png"] }
 regex = "1"
+flate2 = "1"
+crc32fast = "1"
 
 [dev-dependencies]
 tempfile = "3"

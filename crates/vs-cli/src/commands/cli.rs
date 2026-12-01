@@ -759,6 +759,26 @@ pub enum NetSub {
     /// fulfilled or aborted (30 s, then it continues). `off` releases
     /// all held requests.
     Route { state: String },
+    /// HAR: `record <path>` writes the session's exchanges on `stop` (or
+    /// session close; a `.zip` path keeps bodies beside the HAR);
+    /// `replay <path>` answers matching requests from a HAR before any
+    /// route (`--not-found fallback` lets the rest through); `unreplay`.
+    Har {
+        op: String,
+        path: Option<String>,
+        /// record: only URLs matching this glob.
+        #[arg(long = "url-filter")]
+        url_filter: Option<String>,
+        /// record: embed, attach or omit bodies.
+        #[arg(long)]
+        content: Option<String>,
+        /// replay: only URLs matching this glob.
+        #[arg(long)]
+        url: Option<String>,
+        /// replay: abort (default) or fallback.
+        #[arg(long = "not-found")]
+        not_found: Option<String>,
+    },
     /// Send a held request on, optionally changed.
     Continue {
         id: u64,

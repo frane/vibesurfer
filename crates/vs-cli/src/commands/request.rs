@@ -592,6 +592,30 @@ impl Command {
                         }
                     }
                     NetSub::Route { state } => Request::new("vs_net_route").arg(state.clone()),
+                    NetSub::Har {
+                        op,
+                        path,
+                        url_filter,
+                        content,
+                        url,
+                        not_found,
+                    } => {
+                        let mut r = Request::new("vs_net_har").arg(op.clone());
+                        if let Some(p) = path {
+                            r = r.arg(p.clone());
+                        }
+                        for (flag, v) in [
+                            ("url-filter", url_filter),
+                            ("content", content),
+                            ("url", url),
+                            ("not-found", not_found),
+                        ] {
+                            if let Some(v) = v {
+                                r = r.flag_value(flag, v.clone());
+                            }
+                        }
+                        r
+                    }
                     NetSub::Continue { id, o } => {
                         o.apply(Request::new("vs_net_continue").arg(id.to_string()))
                     }

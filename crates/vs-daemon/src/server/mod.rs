@@ -214,6 +214,7 @@ pub fn dispatch(daemon: &Daemon, req: &Request) -> String {
         "vs_pending_peek" => human_ops::handle_pending_peek(daemon, req),
         "vs_net_poll" => net_ops::handle_poll(daemon, req),
         "vs_net_route" => net_ops::handle_route(daemon, req),
+        "vs_net_har" => net_ops::handle_har(daemon, req),
         "vs_net_continue" => net_ops::handle_continue(daemon, req),
         "vs_net_fulfill" => net_ops::handle_fulfill(daemon, req),
         "vs_net_abort" => net_ops::handle_abort(daemon, req),

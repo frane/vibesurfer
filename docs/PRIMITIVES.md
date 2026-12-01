@@ -384,6 +384,20 @@ body <base64>
 fulfilled). The newest bodies are kept, 16 MiB per session in total;
 `NOT_FOUND body=<id>` once evicted.
 
+### `vs_net_har record|stop|replay|unreplay`
+
+HAR in the proxy, for test clients (Playwright's `recordHar` and
+`routeFromHAR`). `record <path> [--url-filter <glob>] [--content
+embed|attach|omit]` starts recording the session's exchanges; `stop`
+writes the file (`path\t<file>`), as does closing the session. A `.zip`
+path holds the HAR and, by default, the bodies as files beside it;
+otherwise bodies are embedded (text, or base64 for binary ones).
+`replay <path> [--url <glob>] [--not-found abort|fallback]` answers
+requests whose method and URL (and body, among several) match an entry,
+before any route; a request with no entry is aborted, or with
+`fallback` goes on as usual. `unreplay` drops every replay. Globs are
+Playwright's: `**` any text, `*` any but `/`, `{a,b}` either. Flag `har`.
+
 ### `vs_events on|off` (and `vs_session_open --events`)
 
 Page events for test clients, in `--intercept` sessions. With events

@@ -44,7 +44,10 @@ fn net_and_id(
     let net = daemon
         .net_for(&session_id)
         .map_err(|e| format_daemon_error(&e))?;
-    let with_id = !matches!(req.primitive.as_str(), "vs_net_poll" | "vs_net_route");
+    let with_id = !matches!(
+        req.primitive.as_str(),
+        "vs_net_poll" | "vs_net_route" | "vs_net_har"
+    );
     let id = match req.args.first().filter(|_| with_id) {
         Some(a) => Some(
             a.parse::<u64>()
@@ -104,6 +107,70 @@ pub(super) fn handle_route(daemon: &Daemon, req: &Request) -> String {
         _ => return bad("vs_net_route: on|off"),
     }
     ok("")
+}
+
+/// `vs_net_har record <path> [--url-filter <glob>] [--content embed|attach|omit]`,
+/// `stop`, `replay <path> [--url <glob>] [--not-found abort|fallback]`, `unreplay`.
+pub(super) fn handle_har(daemon: &Daemon, req: &Request) -> String {
+    use crate::net::har::{glob, Content, HarRecorder, HarReplay, NotFound};
+    let (net, _) = match net_and_id(daemon, req) {
+        Ok(v) => v,
+        Err(e) => return e,
+    };
+    let pattern = |flag: &str| -> Result<Option<regex::Regex>, String> {
+        flag_value(req, flag)
+            .map(|g| glob(&g).ok_or_else(|| format!("vs_net_har: bad --{flag} {g:?}")))
+            .transpose()
+    };
+    let path = || {
+        req.args
+            .get(1)
+            .map(std::path::PathBuf::from)
+            .ok_or_else(|| "vs_net_har: missing path".to_string())
+    };
+    let run = || -> Result<String, String> {
+        match req.args.first().map(String::as_str) {
+            Some("record") => {
+                let content = match flag_value(req, "content").as_deref() {
+                    None => None,
+                    Some("embed") => Some(Content::Embed),
+                    Some("attach") => Some(Content::Attach),
+                    Some("omit") => Some(Content::Omit),
+                    Some(o) => {
+                        return Err(format!(
+                            "vs_net_har: bad --content {o:?} (embed|attach|omit)"
+                        ))
+                    }
+                };
+                net.har_start(HarRecorder::new(path()?, content, pattern("url-filter")?))
+                    .map_err(|e| format!("vs_net_har: {e}"))?;
+                Ok(ok(""))
+            }
+            Some("stop") => match net.har_stop().map_err(|e| format!("vs_net_har: {e}"))? {
+                Some(p) => Ok(ok(&format!("path\t{}\n", p.display()))),
+                None => Ok(ok("")),
+            },
+            Some("replay") => {
+                let not_found = match flag_value(req, "not-found").as_deref() {
+                    None | Some("abort") => NotFound::Abort,
+                    Some("fallback") => NotFound::Fallback,
+                    Some(o) => {
+                        return Err(format!(
+                            "vs_net_har: bad --not-found {o:?} (abort|fallback)"
+                        ))
+                    }
+                };
+                net.har_replay(HarReplay::load(&path()?, pattern("url")?, not_found)?);
+                Ok(ok(""))
+            }
+            Some("unreplay") => {
+                net.har_replay_clear();
+                Ok(ok(""))
+            }
+            _ => Err("vs_net_har: record <path> | stop | replay <path> | unreplay".into()),
+        }
+    };
+    run().unwrap_or_else(|e| bad(&e))
 }
 
 pub(super) fn handle_continue(daemon: &Daemon, req: &Request) -> String {

@@ -17,6 +17,7 @@ use crate::support::{assert_err, assert_ok, body_first, each_available_backend, 
 
 mod emulate;
 mod events;
+mod har;
 mod harness;
 mod popups;
 
