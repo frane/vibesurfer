@@ -388,7 +388,12 @@ from its first document, and the daemon drains what they queue onto the
 ```
 ev <page> <base64 JSON array>
 rq <page> <base64 JSON array>
+download <page> <id> <name> <size> <mime> <url> [err=<why>]
 ```
+
+`download` reports each file a page saved once its capture is complete
+(name, mime, url and why in base64); fetch it with `vs_download <page>
+--id=<id> --dest=<path>`.
 
 `ev` events have a `t`: `nav`, `domcontentloaded`, `load`, `console`
 (`type`, `text`, `args`), `pageerror` (`message`, `name`, `stack`),

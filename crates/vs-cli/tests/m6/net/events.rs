@@ -61,3 +61,49 @@ fn cell_page_events_reach_the_session_stream() {
         assert_eq!(error["message"], "boom");
     }
 }
+
+/// A file the page saves reaches the stream as
+/// `download <page> <id> <name> <size> <mime> <url>` (base64 text fields),
+/// so a client learns of it without polling the capture list.
+#[test]
+fn cell_page_downloads_reach_the_session_stream() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open", "--intercept", "--events"]);
+        assert_ok("session-open --intercept --events", &r);
+        let s = body_first(&r);
+        let r = sv(&ctx, &s, &["open", &purl(&ctx, "/download.html")]);
+        assert_ok("open", &r);
+        let page = body_first(&r);
+        let r = sv(
+            &ctx,
+            &s,
+            &[
+                "inspect",
+                &page,
+                "eval",
+                "document.getElementById('save-blob').click()",
+            ],
+        );
+        assert_ok("click save", &r);
+        let deadline = Instant::now() + Duration::from_secs(10);
+        let mut line = None;
+        while Instant::now() < deadline && line.is_none() {
+            let r = sv(&ctx, &s, &["net", "poll", "--wait-ms", "1000"]);
+            assert_ok("net poll", &r);
+            line = r
+                .stdout
+                .lines()
+                .find(|l| l.starts_with("download "))
+                .map(str::to_string);
+        }
+        let line = line.expect("a download line on the stream");
+        let parts: Vec<&str> = line.split(' ').collect();
+        let text =
+            |i: usize| String::from_utf8(B64.decode(parts[i]).expect("base64")).expect("utf-8");
+        assert_eq!(parts[1], page, "the line names its page: {line}");
+        assert_eq!(text(3), "saved-from-page.txt");
+        assert_eq!(parts[4], "20", "the size: {line}");
+        assert!(text(5).starts_with("text/plain"), "the mime: {line}");
+    }
+}

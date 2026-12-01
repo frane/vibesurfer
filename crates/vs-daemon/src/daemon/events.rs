@@ -15,6 +15,7 @@
 //! (a binding's result, a held request's decision) go back as engine
 //! calls (`window.__ts.settle(id, d)`).
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -31,6 +32,8 @@ use crate::net::SessionNet;
 
 /// How often the pump drains each events page.
 const PUMP_TICK: Duration = Duration::from_millis(15);
+/// Downloads are checked every this many ticks (about 100 ms).
+const DOWNLOAD_EVERY: u64 = 7;
 
 const TAKE: &str = "JSON.stringify(window.__ts && window.__ts.take ? window.__ts.take() : null)";
 
@@ -85,7 +88,8 @@ impl Daemon {
     }
 
     /// One pump pass: drain every events page of every events session.
-    fn pump(&self) {
+    /// With `downloads`, also report the files pages saved since the last look.
+    fn pump(&self, downloads: Option<&mut HashMap<String, HashSet<u64>>>) {
         let targets: Vec<(String, PageHandle, Arc<SessionNet>)> = {
             let sessions = self.inner.sessions.lock().expect("poisoned");
             sessions
@@ -99,6 +103,17 @@ impl Daemon {
                 })
                 .collect()
         };
+        if let Some(seen) = downloads {
+            seen.retain(|page, _| targets.iter().any(|(p, _, _)| p == page));
+            for (page_id, handle, net) in &targets {
+                self.report_downloads(
+                    page_id,
+                    *handle,
+                    net,
+                    seen.entry(page_id.clone()).or_default(),
+                );
+            }
+        }
         for (page_id, handle, net) in targets {
             let Ok(EvalResult::Ok { value, .. }) = self.inner.engine.eval_js(handle, TAKE) else {
                 continue;
@@ -119,14 +134,54 @@ impl Daemon {
     }
 }
 
+impl Daemon {
+    /// `download <page> <id> <base64 name> <size> <base64 mime> <base64 url> [err=<base64 why>]`
+    /// for each finished capture of the page not reported yet.
+    fn report_downloads(
+        &self,
+        page_id: &str,
+        handle: PageHandle,
+        net: &SessionNet,
+        seen: &mut HashSet<u64>,
+    ) {
+        let Ok(entries) = self.inner.engine.download_list(handle) else {
+            return;
+        };
+        let b64 = |s: &str| base64::engine::general_purpose::STANDARD.encode(s);
+        for e in entries.into_iter().filter(|e| e.done) {
+            if !seen.insert(e.id) {
+                continue;
+            }
+            let err = e
+                .error
+                .as_deref()
+                .map(|w| format!(" err={}", b64(w)))
+                .unwrap_or_default();
+            net.push_line(format!(
+                "download {page_id} {} {} {} {} {}{err}\n",
+                e.id,
+                b64(&e.filename),
+                e.size,
+                b64(&e.mime),
+                b64(&e.url)
+            ));
+        }
+    }
+}
+
 /// Start the pump. Weak, like the reaper, so it never keeps the daemon alive.
 pub(crate) fn spawn(daemon: &Daemon) {
     let weak = std::sync::Arc::downgrade(&daemon.inner);
     let _ = std::thread::Builder::new()
         .name("vs-events".into())
-        .spawn(move || loop {
-            std::thread::sleep(PUMP_TICK);
-            let Some(inner) = weak.upgrade() else { break };
-            Daemon { inner }.pump();
+        .spawn(move || {
+            let mut seen: HashMap<String, HashSet<u64>> = HashMap::new();
+            for tick in 0u64.. {
+                std::thread::sleep(PUMP_TICK);
+                let Some(inner) = weak.upgrade() else { break };
+                // Downloads every few ticks: a capture list read is the costlier call.
+                let downloads = (tick % DOWNLOAD_EVERY == 0).then_some(&mut seen);
+                Daemon { inner }.pump(downloads);
+            }
         });
 }
