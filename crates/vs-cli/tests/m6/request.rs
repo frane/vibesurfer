@@ -62,3 +62,33 @@ fn cell_request_follows_redirects_with_a_jar() {
         );
     }
 }
+
+/// Past `maxRedirects` the request fails, as in Playwright; 0 returns
+/// the first response.
+#[test]
+fn cell_request_redirect_limit() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let r = ctx.vs(&["session-open"]);
+        assert_ok("session-open", &r);
+        let session = format!("--session={}", body_first(&r));
+        let chain = |max: u32| {
+            format!(
+                r#"{{"url":"{}","maxRedirects":{max}}}"#,
+                ctx.url("/redirect-chain/3")
+            )
+        };
+        let r = ctx.vs(&["request", "fetch", &chain(2), &session]);
+        assert!(
+            r.stdout.contains("Max redirect count exceeded"),
+            "{}",
+            r.stdout
+        );
+        let r = ctx.vs(&["request", "fetch", &chain(3), &session]);
+        assert_ok("within the limit", &r);
+        assert_eq!(status_of(&r.stdout), "200", "{}", r.stdout);
+        let r = ctx.vs(&["request", "fetch", &chain(0), &session]);
+        assert_ok("no redirects", &r);
+        assert_eq!(status_of(&r.stdout), "302", "{}", r.stdout);
+    }
+}

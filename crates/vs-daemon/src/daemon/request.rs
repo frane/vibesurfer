@@ -110,9 +110,10 @@ impl Daemon {
                 .any(|(k, _)| k.eq_ignore_ascii_case("cookie"));
             let (mut method, mut url, mut body) =
                 (req.method.clone(), req.url.clone(), req.body.clone());
+            let mut given = req.headers.clone();
             let mut hops = 0;
             loop {
-                let mut headers = req.headers.clone();
+                let mut headers = given.clone();
                 if !own_cookie {
                     if let Some(c) = cookie::header(&self.jar_read(session_id, jar)?, &url) {
                         headers.push(("Cookie".into(), c));
@@ -134,21 +135,27 @@ impl Daemon {
                     .collect();
                 self.jar_store(session_id, jar, set)?;
                 let location = crate::net::http::get(&headers, "location").map(str::to_string);
+                let redirect = location.is_some() && (300..400).contains(&status) && status != 304;
+                // As Playwright: past the limit is an error; a limit of 0
+                // returns the first response.
+                if redirect && req.max_redirects > 0 && hops >= req.max_redirects {
+                    return Err(DaemonError::BadRequest(
+                        "vs_request: Max redirect count exceeded".into(),
+                    ));
+                }
                 match location {
-                    Some(loc)
-                        if (300..400).contains(&status)
-                            && status != 304
-                            && hops < req.max_redirects =>
-                    {
+                    Some(loc) if redirect && hops < req.max_redirects => {
                         hops += 1;
                         url = cookie::join(&url, &loc);
-                        // 303, and 301/302 after a POST, continue as a GET without a body.
+                        // 303, and 301/302 after a POST, continue as a GET
+                        // without a body or the headers that described it.
                         if status == 303
                             || ((status == 301 || status == 302)
                                 && method.eq_ignore_ascii_case("POST"))
                         {
                             method = "GET".into();
                             body.clear();
+                            given.retain(|(k, _)| !k.to_ascii_lowercase().starts_with("content-"));
                         }
                     }
                     _ => {
