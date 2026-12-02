@@ -18,8 +18,8 @@
 use objc2::rc::Retained;
 use objc2::{define_class, msg_send, MainThreadMarker, MainThreadOnly};
 use objc2_app_kit::{
-    NSBackingStoreType, NSScreen, NSWindow, NSWindowOcclusionState, NSWindowOrderingMode,
-    NSWindowStyleMask,
+    NSBackingStoreType, NSScreen, NSWindow, NSWindowCollectionBehavior, NSWindowOcclusionState,
+    NSWindowOrderingMode, NSWindowStyleMask,
 };
 use objc2_foundation::NSRect;
 
@@ -88,6 +88,18 @@ define_class!(
         #[unsafe(method(orderFrontRegardless))]
         fn order_front_regardless(&self) {}
 
+        /// Take no child windows.
+        ///
+        /// Adding a child rebuilds the window's ordering group and
+        /// orders the whole group in through private AppKit paths that
+        /// skip `orderWindow:relativeTo:`. Because this window reports
+        /// itself visible, that put the page on screen: on macOS 27 the
+        /// Writing Tools affordance (`NSCampoLightweightUIController`)
+        /// attached its host window whenever a text field took focus.
+        /// A headless page shows no child UI, so refuse them all.
+        #[unsafe(method(addChildWindow:ordered:))]
+        fn add_child_window(&self, _child: &NSWindow, _place: NSWindowOrderingMode) {}
+
         /// Report a real screen for a window that is on none.
         ///
         /// A window never ordered in has no `screen`, and WebKit walks
@@ -125,6 +137,21 @@ impl HeadlessWindow {
                 defer: false,
             ]
         };
+        // If AppKit orders the window in anyway, show nothing and take no
+        // clicks. The ordering overrides above cover the public calls, but
+        // AppKit has private paths too (it believes the window is visible,
+        // so after a display change or wake it may put it back on screen),
+        // and a long-running daemon was seen with a page on screen.
+        // Captures use takeSnapshot and input goes to the web view's
+        // responder directly, so neither reads the window's on-screen
+        // pixels or its hit testing.
+        this.setAlphaValue(0.0);
+        this.setIgnoresMouseEvents(true);
+        this.setHasShadow(false);
+        this.setExcludedFromWindowsMenu(true);
+        this.setCollectionBehavior(
+            NSWindowCollectionBehavior::Transient | NSWindowCollectionBehavior::IgnoresCycle,
+        );
         this.into_super()
     }
 }

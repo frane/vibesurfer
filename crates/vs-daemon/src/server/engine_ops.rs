@@ -101,13 +101,23 @@ pub(super) fn handle_capture(daemon: &Daemon, req: &Request) -> String {
         },
         None => clip.map(|_| None),
     };
+    let viewport_shot = matches!(scope, CaptureScope::Viewport) && clip.is_none();
     let shot = match scale {
         Some(dpr) => daemon.capture_scaled(&session_id, &page_id, scope, dpr, clip),
         None => daemon.capture(&session_id, &page_id, scope),
     };
     match shot {
         Ok(CaptureResponse { path, token }) => {
-            format!("{}{}\n", ResponseHead::ok(token).encode(), path.display())
+            // The path stays the first row; clients read it there.
+            let geometry = daemon
+                .capture_geometry(&session_id, &page_id, &path, viewport_shot)
+                .map(|g| format!("{g}\n"))
+                .unwrap_or_default();
+            format!(
+                "{}{}\n{geometry}",
+                ResponseHead::ok(token).encode(),
+                path.display()
+            )
         }
         Err(e) => format_daemon_error(&e),
     }

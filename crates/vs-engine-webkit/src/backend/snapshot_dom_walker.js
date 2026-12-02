@@ -435,6 +435,16 @@
         const r = maps.byEl.get(el);
         return r === undefined ? null : r;
     };
+    // The text a leaf label is cut from, uncut, for vs_read. Null where
+    // the label is not innerText: aria-label, form fields (their value
+    // is the label, already whole, and masked when sensitive), images.
+    window.__vsFullText = function(r) {
+        const el = window.__vsFindRef(r);
+        if (!el || el.getAttribute('aria-label')) return null;
+        const tag = el.tagName;
+        if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || tag === 'IMG') return null;
+        return (el.innerText || el.textContent || '').replace(/\s+/g, ' ').trim();
+    };
     // An element's rect in the top viewport: a rect read inside a
     // frame is relative to that frame, so add each enclosing frame's
     // position and border.
@@ -486,6 +496,7 @@
         window.__vsHideGlobals([
             '__vsDirty', '__vsDirtyObserver', '__vsRefCounter',
             '__vsFindRef', '__vsRefOf', '__vsLastResult', '__vsTopRect',
+            '__vsFullText',
         ]);
     }
     return __vsResult;

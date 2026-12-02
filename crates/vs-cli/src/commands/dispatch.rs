@@ -349,7 +349,9 @@ pub fn run(cli: &Cli) -> Result<Response> {
                     use base64::engine::general_purpose::STANDARD;
                     use base64::Engine as _;
                     let b64 = STANDARD.encode(&bytes);
+                    let extra_rows: Vec<String> = resp.body.iter().skip(1).cloned().collect();
                     resp.body = vec![format!("base64={b64}"), format!("path={}", path.display())];
+                    resp.body.extend(extra_rows);
                 }
             }
         }

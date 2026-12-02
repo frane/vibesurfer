@@ -324,6 +324,78 @@ fn cell_status() {
     }
 }
 
+// The tree cuts a label at 200 characters; vs_read returns the rest.
+#[test]
+fn cell_read_returns_text_the_tree_cut() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let (_s, page, _t) = open_fixture(&ctx, "/static.html");
+        eval_js(
+            &ctx,
+            &page,
+            "(function(){var p=document.createElement('p');var w=[];for(var i=0;i<120;i++)w.push('w'+i);p.textContent=w.join(' ');document.body.appendChild(p);return 1})()",
+        );
+        let r = ctx.vs(&["view", &page, "--full"]);
+        let body = body_rest(&r);
+        assert!(
+            !body.contains("w119"),
+            "the tree should cut the label:\n{body}"
+        );
+        let n = ref_for(&body, "p", "w0 w1 w2");
+        let r = ctx.vs(&["read", &page, &n.to_string()]);
+        assert_ok("read", &r);
+        assert!(
+            r.stdout.contains("w118 w119"),
+            "read must return the whole text:\n{}",
+            r.stdout
+        );
+    }
+}
+
+// A navigation vs did not start (a click, a script) shows in vs_status.
+#[test]
+fn cell_status_url_follows_in_page_navigation() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let (_s, page, _t) = open_fixture(&ctx, "/static.html");
+        eval_js(
+            &ctx,
+            &page,
+            "(function(){location.href='/static.html?moved=1';return 1})()",
+        );
+        settle(1500);
+        let r = ctx.vs(&["status"]);
+        assert_ok("status", &r);
+        assert!(
+            r.stdout.contains("static.html?moved=1"),
+            "status kept the old URL:\n{}",
+            r.stdout
+        );
+    }
+}
+
+// vs_capture says how image pixels map to the CSS pixels click_at takes.
+#[test]
+fn cell_capture_reports_css_scale() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let (_s, page, _t) = open_fixture(&ctx, "/static.html");
+        let r = ctx.vs(&["capture", &page]);
+        assert_ok("capture", &r);
+        let row = r
+            .stdout
+            .lines()
+            .find(|l| l.starts_with("viewport\t"))
+            .unwrap_or_else(|| panic!("no viewport row:\n{}", r.stdout));
+        let scale: f64 = row
+            .split("scale=")
+            .nth(1)
+            .and_then(|s| s.trim().parse().ok())
+            .unwrap_or_else(|| panic!("no scale in {row:?}"));
+        assert!((0.5..=4.0).contains(&scale), "implausible scale {scale}");
+    }
+}
+
 // vs_goto navigates a page in place: same page id, new document,
 // fresh refs. Much cheaper than open (reuses the web view).
 //

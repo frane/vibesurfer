@@ -107,6 +107,39 @@ fn post_process(img: RgbaImage, css_width: f64, dpr: f64, clip: Option<Clip>) ->
 }
 
 impl Daemon {
+    /// The body row after a capture's path: the page's CSS viewport and,
+    /// for a viewport shot, how many image pixels make one CSS pixel.
+    /// Coordinate primitives take CSS pixels, so an agent divides what
+    /// it measures on the image by `scale`. The ratio is measured, not
+    /// assumed: it is not always the screen's backing scale.
+    #[must_use]
+    pub fn capture_geometry(
+        &self,
+        session_id: &str,
+        page_id: &str,
+        path: &std::path::Path,
+        viewport_shot: bool,
+    ) -> Option<String> {
+        use std::fmt::Write as _;
+        let handle = self.engine_handle_for(session_id, page_id).ok()?;
+        let Ok(EvalResult::Ok { value, .. }) = self
+            .inner
+            .engine
+            .eval_js(handle, "JSON.stringify([innerWidth, innerHeight])")
+        else {
+            return None;
+        };
+        let v: Vec<f64> = serde_json::from_str(&value).ok()?;
+        let (w, h) = (*v.first()?, *v.get(1)?);
+        let mut row = format!("viewport\t{w:.0}x{h:.0}");
+        if viewport_shot && w > 0.0 {
+            let (pw, _) = image::image_dimensions(path).ok()?;
+            let scale = f64::from(pw) / w;
+            let _ = write!(row, "\tscale={}", (scale * 1000.0).round() / 1000.0);
+        }
+        Some(row)
+    }
+
     /// `capture` at device scale `dpr`, optionally cropped to `clip`. Rewrites the file.
     pub fn capture_scaled(
         &self,

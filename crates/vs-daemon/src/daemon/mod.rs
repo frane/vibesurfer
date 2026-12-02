@@ -487,21 +487,44 @@ pub(crate) fn short_id() -> String {
     Uuid::now_v7().simple().to_string()[..24].to_string()
 }
 
-pub(crate) fn render_subtree_text(node: &Node) -> String {
+pub(crate) fn render_subtree_text(
+    node: &Node,
+    full: &std::collections::HashMap<vs_protocol::Ref, String>,
+) -> String {
     let mut out = String::new();
-    render_node_text(node, 0, &mut out);
+    render_node_text(node, 0, full, &mut out);
     out
 }
 
-fn render_node_text(node: &Node, depth: usize, out: &mut String) {
+fn render_node_text(
+    node: &Node,
+    depth: usize,
+    full: &std::collections::HashMap<vs_protocol::Ref, String>,
+    out: &mut String,
+) {
     use std::fmt::Write as _;
     for _ in 0..depth {
         out.push_str("  ");
     }
-    let _ = write!(out, "[{}] {}: {}", node.r, node.role, node.label);
+    let label = full.get(&node.r).unwrap_or(&node.label);
+    let _ = write!(out, "[{}] {}: {}", node.r, node.role, label);
     out.push('\n');
     for child in &node.children {
-        render_node_text(child, depth + 1, out);
+        render_node_text(child, depth + 1, full, out);
+    }
+}
+
+/// The walker cuts a text label at this many characters; `vs_read`
+/// fetches the whole text for any label that reached it.
+pub(crate) const LABEL_CAP: usize = 200;
+
+/// Refs in `node`'s subtree whose label may have been cut at [`LABEL_CAP`].
+pub(crate) fn cut_labels(node: &Node, out: &mut Vec<vs_protocol::Ref>) {
+    if node.label.chars().count() >= LABEL_CAP {
+        out.push(node.r);
+    }
+    for child in &node.children {
+        cut_labels(child, out);
     }
 }
 

@@ -46,6 +46,7 @@ impl Engine for WkBackend {
         let loopback = proxy_port.is_some()
             && self.wants_loopback(url, Retained::as_ptr(&data_store) as usize);
         enable_media_devices(&config);
+        super::disable_writing_tools(&config);
 
         let ucc = unsafe { config.userContentController() };
         // No native drags, in every frame (see NO_NATIVE_DRAG_JS).

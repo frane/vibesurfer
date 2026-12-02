@@ -493,6 +493,26 @@ impl Drop for WkBackend {
 /// returning an error, and the key set drifts between OS releases, so
 /// each is attempted inside a catch: a preference this macOS does not
 /// have must not stop the browser from starting.
+/// Turn Writing Tools off for the page.
+///
+/// On macOS 27, focusing an editable field makes AppKit build the
+/// Writing Tools affordance (`NSCampoLightweightUIController`): a host
+/// window it attaches to our page window with `addChildWindow:`, which
+/// put the page on screen (see headless_window.rs). A headless page has
+/// no use for it. `writingToolsBehavior` exists from macOS 15; older
+/// systems have no Writing Tools to turn off.
+pub(super) fn disable_writing_tools(config: &WKWebViewConfiguration) {
+    let sel = objc2::sel!(setWritingToolsBehavior:);
+    let responds: bool = unsafe { objc2::msg_send![config, respondsToSelector: sel] };
+    if responds {
+        // NSWritingToolsBehaviorNone
+        let none: isize = -1;
+        unsafe {
+            let _: () = objc2::msg_send![config, setWritingToolsBehavior: none];
+        }
+    }
+}
+
 fn enable_media_devices(config: &WKWebViewConfiguration) {
     unsafe {
         let prefs = config.preferences();

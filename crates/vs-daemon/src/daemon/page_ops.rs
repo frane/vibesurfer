@@ -3,6 +3,7 @@
 
 use std::time::Duration;
 
+use vs_engine_webkit::inspector::EvalResult;
 use vs_engine_webkit::WaitCondition as EngineWait;
 use vs_protocol::{Ref, StateToken, Warning, WarningCode};
 
@@ -11,7 +12,7 @@ use super::responses::{
     ActCall, ActResponse, FindHit, FindResponse, ReadResponse, StatusResponse, ViewResponse,
     WaitResponse,
 };
-use super::{render_subtree_text, Daemon};
+use super::{cut_labels, render_subtree_text, Daemon, LABEL_CAP};
 use crate::error::{DaemonError, Result};
 use crate::tokens;
 
@@ -77,7 +78,7 @@ impl Daemon {
                 tokens::args_hash("vs_read", &[r.to_string()]),
             );
         self.audit_call(ctx, |ctx| {
-            let (token, body) = {
+            let (token, handle, cut) = {
                 let sessions = self.inner.sessions.lock().expect("poisoned");
                 let page = sessions
                     .get(session_id)
@@ -86,10 +87,28 @@ impl Daemon {
                     .get(page_id)
                     .ok_or_else(|| DaemonError::UnknownPage(page_id.to_string()))?;
                 let node = page.find_node(r).ok_or(DaemonError::UnknownRef(r.0))?;
+                let mut cut = Vec::new();
+                cut_labels(node, &mut cut);
                 (
                     page.last_token.unwrap_or(StateToken::ZERO),
-                    render_subtree_text(node),
+                    page.engine_handle,
+                    cut,
                 )
+            };
+            // The tree caps a label at LABEL_CAP characters; read is
+            // the full text, so fetch whatever was cut from the page.
+            let full = match handle {
+                Some(h) if !cut.is_empty() => self.full_texts(h, &cut),
+                _ => std::collections::HashMap::new(),
+            };
+            let body = {
+                let sessions = self.inner.sessions.lock().expect("poisoned");
+                let node = sessions
+                    .get(session_id)
+                    .and_then(|s| s.pages.get(page_id))
+                    .and_then(|p| p.find_node(r))
+                    .ok_or(DaemonError::UnknownRef(r.0))?;
+                render_subtree_text(node, &full)
             };
             ctx.before_token = Some(token);
             ctx.after_token = Some(token);
@@ -335,6 +354,9 @@ impl Daemon {
 
     fn render_status(&self, session_id_opt: Option<&str>) -> Result<String> {
         use std::fmt::Write as _;
+        if let Some(sid) = session_id_opt {
+            self.refresh_urls(sid);
+        }
         let mut out = String::new();
         // Daemon identity line: version + protocol level + the
         // capability flags a client can auto-negotiate (so testsurfer
@@ -469,4 +491,104 @@ fn first_challenge(tree: &vs_protocol::Tree) -> Option<(String, String)> {
         node.children.iter().find_map(walk)
     }
     tree.roots.iter().find_map(walk)
+}
+
+/// `vs_read` returns at most this many characters of one node's text.
+const READ_CAP: usize = 100_000;
+
+impl Daemon {
+    /// The uncut text of each ref in `refs`, from the live page. A ref
+    /// whose text no longer starts with its cached label (the page
+    /// changed since the last view) keeps the cached label.
+    fn full_texts(
+        &self,
+        handle: vs_engine_webkit::PageHandle,
+        refs: &[Ref],
+    ) -> std::collections::HashMap<Ref, String> {
+        let list = refs
+            .iter()
+            .map(|r| r.0.to_string())
+            .collect::<Vec<_>>()
+            .join(",");
+        let js = format!(
+            "JSON.stringify([{list}].map(function(r){{return window.__vsFullText?window.__vsFullText(r):null}}))"
+        );
+        let Ok(EvalResult::Ok { value, .. }) = self.inner.engine.eval_js(handle, &js) else {
+            return std::collections::HashMap::new();
+        };
+        let texts: Vec<Option<String>> = serde_json::from_str(&value).unwrap_or_default();
+        let sessions = self.inner.sessions.lock().expect("poisoned");
+        let labels: std::collections::HashMap<Ref, String> = sessions
+            .values()
+            .flat_map(|s| s.pages.values())
+            .filter(|p| p.engine_handle == Some(handle))
+            .flat_map(|p| {
+                refs.iter()
+                    .filter_map(|r| p.find_node(*r).map(|n| (*r, n.label.clone())))
+            })
+            .collect();
+        drop(sessions);
+        refs.iter()
+            .zip(texts)
+            .filter_map(|(r, t)| {
+                let t = t?;
+                let cached = labels.get(r)?;
+                if t.chars().count() < LABEL_CAP || !t.starts_with(cached.trim_end()) {
+                    return None;
+                }
+                Some((*r, cap_text(&t)))
+            })
+            .collect()
+    }
+}
+
+/// Cut `t` at [`READ_CAP`] characters, saying so.
+fn cap_text(t: &str) -> String {
+    let n = t.chars().count();
+    if n <= READ_CAP {
+        return t.to_string();
+    }
+    let head: String = t.chars().take(READ_CAP).collect();
+    format!("{head} [cut at {READ_CAP} of {n} characters]")
+}
+
+impl Daemon {
+    /// Re-read each live page's URL. `page.url` is set by open and
+    /// goto; a click that navigates in place leaves it behind, and
+    /// status showed the previous document. Dormant pages keep the last
+    /// URL they had.
+    fn refresh_urls(&self, session_id: &str) {
+        let live: Vec<(String, vs_engine_webkit::PageHandle)> = {
+            let sessions = self.inner.sessions.lock().expect("poisoned");
+            let Some(s) = sessions.get(session_id) else {
+                return;
+            };
+            s.pages
+                .iter()
+                .filter_map(|(id, p)| p.engine_handle.map(|h| (id.clone(), h)))
+                .collect()
+        };
+        for (page_id, handle) in live {
+            let Ok(EvalResult::Ok { value, .. }) = self
+                .inner
+                .engine
+                .eval_js(handle, "JSON.stringify(location.href)")
+            else {
+                continue;
+            };
+            let Ok(url) = serde_json::from_str::<String>(&value) else {
+                continue;
+            };
+            if url.is_empty() || url == "about:blank" {
+                continue;
+            }
+            let mut sessions = self.inner.sessions.lock().expect("poisoned");
+            if let Some(p) = sessions
+                .get_mut(session_id)
+                .and_then(|s| s.pages.get_mut(&page_id))
+            {
+                p.url = url;
+            }
+        }
+    }
 }

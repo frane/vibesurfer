@@ -247,7 +247,7 @@ tool("vs_type", "Type text into the FOCUSED element with trusted keystrokes (rea
             ("sub", str_prop("Subcommand: list or show.", false)),
             ("name", str_prop("Skill name (for show).", false)),
         ])),
-        tool("vs_capture", "Take a screenshot. Defaults to viewport scope; pass a ref to capture an element, or full_page=true.", obj(&[
+        tool("vs_capture", "Take a screenshot. Defaults to viewport scope; pass a ref to capture an element, or full_page=true. A viewport shot reports `scale=S`: image px / S = the CSS px vs_click_at takes.", obj(&[
             ("page", str_prop("Page id.", true)),
             ("ref", uint_prop("Optional ref to capture instead of the viewport.", false)),
             ("full_page", bool_prop("Capture the full document, not just the viewport.", false)),
