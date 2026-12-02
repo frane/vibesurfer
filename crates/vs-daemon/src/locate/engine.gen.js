@@ -62,13 +62,13 @@ var __tseEngine = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // src/index.ts
+  // engine/src/index.ts
   var index_exports = {};
   __export(index_exports, {
     api: () => api
   });
 
-  // src/realm.ts
+  // engine/src/realm.ts
   var isNative = (f) => typeof f === "function" && /\[native code\]/.test(Function.prototype.toString.call(f));
   var cleanRealm = null;
   var pristine = (name) => {
@@ -87,7 +87,7 @@ var __tseEngine = (() => {
   var WeakMap = pristine("WeakMap");
   var WeakRef = pristine("WeakRef");
 
-  // src/basics.ts
+  // engine/src/basics.ts
   var N = (s) => String(s == null ? "" : s).replace(/[\u200b\u00ad]/g, "").trim().replace(/\s+/g, " ");
   var retarget = (e) => e.nodeName === "LABEL" && e.control ? e.control : e;
   function parentOf(e) {
@@ -136,7 +136,7 @@ var __tseEngine = (() => {
   }
   var tag = (e) => e.nodeName.toLowerCase();
 
-  // src/text.ts
+  // engine/src/text.ts
   var SKIP_TEXT = { SCRIPT: 1, NOSCRIPT: 1, STYLE: 1, TEMPLATE: 1, HEAD: 1 };
   var textCache = new Map();
   var resetTextCache = () => {
@@ -194,7 +194,7 @@ var __tseEngine = (() => {
     });
   }
 
-  // src/visibility.ts
+  // engine/src/visibility.ts
   function isVisible(e) {
     if (!e.isConnected) return false;
     const st = styleOf(e);
@@ -246,7 +246,7 @@ var __tseEngine = (() => {
     return { x, y, width: r.width, height: r.height };
   }
 
-  // src/roles.ts
+  // engine/src/roles.ts
   var attr = (e, n) => e.getAttribute ? e.getAttribute(n) : null;
   function landmarkScoped(e) {
     for (let a = parentOf(e); a; a = parentOf(a)) {
@@ -643,7 +643,7 @@ var __tseEngine = (() => {
     });
   }
 
-  // src/css.ts
+  // engine/src/css.ts
   var CUSTOM_PSEUDO = /^(has-text|text|text-is|text-matches|visible|scope|is|where|not|has)$/;
   var LIST_PSEUDO = /^(is|where|not|has)$/;
   function splitList(s) {
@@ -911,7 +911,7 @@ var __tseEngine = (() => {
     return out;
   }
 
-  // src/descriptions.ts
+  // engine/src/descriptions.ts
   var VOID = new Set2(["AREA", "BASE", "BR", "COL", "COMMAND", "EMBED", "HR", "IMG", "INPUT", "KEYGEN", "LINK", "MENUITEM", "META", "PARAM", "SOURCE", "TRACK", "WBR"]);
   var BOOL_ATTR = new Set2(["checked", "selected", "disabled", "readonly", "multiple"]);
   var trim = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -943,7 +943,7 @@ var __tseEngine = (() => {
     return `locator(${qs(tag(e))})`;
   }
 
-  // src/handles.ts
+  // engine/src/handles.ts
   var HANDLES = new Map();
   var handleSeq = 0;
   var adopt = (v) => {
@@ -954,7 +954,7 @@ var __tseEngine = (() => {
   SER.H.get = (id) => HANDLES.get(id);
   var isEl = (v) => !!v && typeof v === "object" && (v.nodeType === 1 || v.nodeType === 9 || v.nodeType === 11);
 
-  // src/resolution.ts
+  // engine/src/resolution.ts
   function query(root, q) {
     switch (q.k) {
       case "css":
@@ -1066,7 +1066,7 @@ var __tseEngine = (() => {
     return cur;
   }
 
-  // src/input.ts
+  // engine/src/input.ts
   var KEYS = {
     Enter: { code: "Enter", keyCode: 13, text: "\r" },
     Tab: { code: "Tab", keyCode: 9 },
@@ -1456,7 +1456,7 @@ var __tseEngine = (() => {
     return { values: chosen.map((o) => o.value) };
   }
 
-  // src/expect.ts
+  // engine/src/expect.ts
   function textMatch(actual, want, o) {
     if (want.re) {
       let flags = want.re[1];
@@ -1544,7 +1544,7 @@ var __tseEngine = (() => {
     return v && typeof v.then === "function" ? v.then(judge) : judge(v);
   }
 
-  // src/ops.ts
+  // engine/src/ops.ts
   function inputValue(e) {
     if (/^(input|textarea|select)$/.test(tag(e))) return e.value;
     throw new Error("Error: Node is not an <input>, <textarea> or <select> element");

@@ -34,6 +34,9 @@ function serializer() {
 export async function generated() {
   const r = await build({
     entryPoints: [`${root}engine/src/index.ts`],
+    // The source paths in the bundle's comments are relative to this,
+    // so the output is the same from any directory the build runs in.
+    absWorkingDir: root,
     bundle: true,
     write: false,
     format: 'iife',
