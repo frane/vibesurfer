@@ -110,6 +110,49 @@ impl MainRunLoopWaker {
     }
 }
 
+/// Re-run the daemon from a symlink named `vibesurfer` when it was
+/// started as `vs`.
+///
+/// On a Mac with Microsoft Defender's endpoint-security and network
+/// extensions, a process whose executable is named `vs` waited about a
+/// second (up to ten earlier) before every navigation after a page's
+/// first, inside WebKit's policy step. The same file run under another
+/// name started navigations in 3-10 ms. The kernel records the name the
+/// file was executed by, a symlink's included (`argv[0]` alone does not
+/// change it), so the daemon executes itself again through a link with
+/// the long name. Nothing else changes: same binary, same arguments.
+/// Any failure leaves the daemon running as it was started.
+fn reexec_as_vibesurfer(root: &std::path::Path) {
+    use std::os::unix::process::CommandExt as _;
+    const DONE: &str = "VS_DAEMON_REEXEC";
+    if std::env::var_os(DONE).is_some() {
+        return;
+    }
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    if exe.file_name() != Some(std::ffi::OsStr::new("vs")) {
+        return;
+    }
+    let dir = root.join("bin").join("daemon");
+    if std::fs::create_dir_all(&dir).is_err() {
+        return;
+    }
+    // Point the link at this binary each start: an upgrade moves it.
+    let link = dir.join("vibesurfer");
+    let tmp = dir.join(format!(".vibesurfer.{}", std::process::id()));
+    let _ = std::fs::remove_file(&tmp);
+    if std::os::unix::fs::symlink(&exe, &tmp).is_err() || std::fs::rename(&tmp, &link).is_err() {
+        let _ = std::fs::remove_file(&tmp);
+        return;
+    }
+    let err = std::process::Command::new(&link)
+        .args(std::env::args_os().skip(1))
+        .env(DONE, "1")
+        .exec();
+    tracing::warn!("re-exec as vibesurfer failed, staying vs: {err}");
+}
+
 #[allow(clippy::too_many_lines)]
 pub fn run(args: &ServeArgs) -> Result<()> {
     use objc2::MainThreadMarker;
@@ -124,6 +167,7 @@ pub fn run(args: &ServeArgs) -> Result<()> {
     init_tracing();
     install_panic_hook();
     args.paths.ensure_root().context("ensure ~/.vibesurfer")?;
+    reexec_as_vibesurfer(&args.paths.root);
     let Some(_instance) = instance_or_exit(&args.paths)? else {
         return Ok(());
     };

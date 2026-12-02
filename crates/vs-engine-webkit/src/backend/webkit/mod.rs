@@ -484,19 +484,6 @@ impl Drop for WkBackend {
     }
 }
 
-/// Turn on `navigator.mediaDevices`.
-///
-/// WKWebView gates the whole MediaDevices surface behind a preference
-/// that is off by default, so the object was simply absent — even on
-/// https with `isSecureContext: true`, where every real browser has
-/// it. Anything feature-detecting camera/mic support saw a browser
-/// that cannot exist.
-///
-/// The toggle has no public API, so it goes through KVC on
-/// WKPreferences. Unknown keys raise an Obj-C exception rather than
-/// returning an error, and the key set drifts between OS releases, so
-/// each is attempted inside a catch: a preference this macOS does not
-/// have must not stop the browser from starting.
 /// Turn Writing Tools off for the page.
 ///
 /// On macOS 27, focusing an editable field makes AppKit build the
@@ -517,6 +504,19 @@ pub(super) fn disable_writing_tools(config: &WKWebViewConfiguration) {
     }
 }
 
+/// Turn on `navigator.mediaDevices`.
+///
+/// WKWebView gates the whole MediaDevices surface behind a preference
+/// that is off by default, so the object was simply absent — even on
+/// https with `isSecureContext: true`, where every real browser has
+/// it. Anything feature-detecting camera/mic support saw a browser
+/// that cannot exist.
+///
+/// The toggle has no public API, so it goes through KVC on
+/// WKPreferences. Unknown keys raise an Obj-C exception rather than
+/// returning an error, and the key set drifts between OS releases, so
+/// each is attempted inside a catch: a preference this macOS does not
+/// have must not stop the browser from starting.
 fn enable_media_devices(config: &WKWebViewConfiguration) {
     unsafe {
         let prefs = config.preferences();
