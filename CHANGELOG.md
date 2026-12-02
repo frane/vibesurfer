@@ -6,6 +6,11 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-02
+
+### Fixed
+- A video recording stopped before a single capture got through (a short recording on a busy machine) failed with "no frames captured". `vs record stop` now tries a few more captures first, so the video holds at least the page as it is.
+
 ## [0.3.0] - 2026-12-01
 
 Test clients (testsurfer for Node, and its Rust port) now run their locators, waits, assertions, page events, emulation, API requests, clock, aria snapshots, HAR and traces in the daemon, so every client behaves alike and stays small.
