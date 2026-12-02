@@ -28,6 +28,7 @@ mod engine_impl;
 mod host;
 mod input;
 mod launch;
+mod lean;
 mod navigation;
 mod script;
 #[cfg(test)]

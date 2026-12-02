@@ -36,7 +36,7 @@ Wire form is `vs_<name>` (over the socket); CLI subcommand is `<name>` with hyph
 
 | # | CLI | What |
 |---|-----|------|
-| 1 | `vs session-open [--policy=NAME] [--isolated] [--intercept] [--popups]` | Create a session. Writes `~/.vibesurfer/active-session`. `--isolated`: own in-memory cookie/storage jar, shared by the session's pages only, gone on close or daemon restart. Default sessions share the persistent jar (logins persist). `--intercept`: route the pages through a daemon HTTP proxy for `vs net` (implies an own jar). `--popups`: `target=_blank`/`window.open()` open a new page in the session instead of in place; `vs status` lists it. |
+| 1 | `vs session-open [--policy=NAME] [--isolated] [--intercept] [--popups] [--lean]` | Create a session. Writes `~/.vibesurfer/active-session`. `--lean`: pages load no images, fonts or media (less memory, faster; use for reading, not screenshots). `--isolated`: own in-memory cookie/storage jar, shared by the session's pages only, gone on close or daemon restart. Default sessions share the persistent jar (logins persist). `--intercept`: route the pages through a daemon HTTP proxy for `vs net` (implies an own jar). `--popups`: `target=_blank`/`window.open()` open a new page in the session instead of in place; `vs status` lists it. |
 | 2 | `vs session-close [--all\|--idle-for=2h]` | Close the active session, or sweep the workspace: `--all`, or only what has been untouched that long. |
 | 3 | `vs open <URL>` | Open a page in the session. |
 | - | `vs goto <PAGE> <URL>` (`g`) | Navigate an existing page in place. Reuses the web view, so it skips browser spin-up and is much faster than open for successive navigations. Refs are fresh afterward. `--html FILE` loads that document under URL without fetching it. |

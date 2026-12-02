@@ -178,6 +178,58 @@ impl Daemon {
         Ok(closed)
     }
 
+    /// Create the engine page for `url` in the session's data store.
+    /// Init scripts must run at the first document's start, and a lean
+    /// session's block must cover the first load, so such a page opens
+    /// blank, gets them, then loads.
+    pub(crate) fn open_engine_page(
+        &self,
+        session_id: &str,
+        url: &str,
+        scripts: &[String],
+    ) -> Result<vs_engine_webkit::PageHandle> {
+        let store = self.data_store_for(session_id)?;
+        let lean = self
+            .inner
+            .sessions
+            .lock()
+            .expect("poisoned")
+            .get(session_id)
+            .is_some_and(|s| s.lean);
+        if scripts.is_empty() && !lean {
+            return Ok(self.inner.engine.open(url, &store)?);
+        }
+        let h = self.inner.engine.open("about:blank", &store)?;
+        if lean {
+            self.inner.engine.block_resources(h)?;
+        }
+        for s in scripts {
+            self.inner.engine.add_init_script(h, s)?;
+        }
+        if url != "about:blank" {
+            self.inner.engine.navigate(h, url)?;
+        }
+        Ok(h)
+    }
+
+    /// Make a session lean: its pages load no images, fonts or media,
+    /// so reading them costs far less memory. Pages opened before this
+    /// are not changed.
+    pub fn session_set_lean(&self, session_id: &str) -> Result<()> {
+        let mut sessions = self.inner.sessions.lock().expect("poisoned");
+        let s = sessions
+            .get_mut(session_id)
+            .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
+        s.lean = true;
+        drop(sessions);
+        self.inner
+            .store
+            .lock()
+            .expect("poisoned")
+            .set_session_lean(session_id, true)?;
+        Ok(())
+    }
+
     pub fn open(&self, session_id: &str, url: &str) -> Result<OpenResponse> {
         let url_owned = url.to_string();
         let ctx = AuditCtx::new("vs_open", session_id).with_args(
@@ -187,28 +239,9 @@ impl Daemon {
         self.audit_call(ctx, |ctx| {
             self.require_session(session_id)?;
 
-            let store = self.data_store_for(session_id)?;
-            // The page shims and the emulation must run at the first
-            // document's start, so such a page opens blank, gets them,
-            // then loads.
             let scripts = self.start_scripts(session_id);
-            let engine_handle = self.inner.engine.open(
-                if scripts.is_empty() {
-                    url
-                } else {
-                    "about:blank"
-                },
-                &store,
-            )?;
+            let engine_handle = self.open_engine_page(session_id, url, &scripts)?;
             self.apply_popups(session_id, engine_handle);
-            if !scripts.is_empty() {
-                for s in &scripts {
-                    self.inner.engine.add_init_script(engine_handle, s)?;
-                }
-                if url != "about:blank" {
-                    self.inner.engine.navigate(engine_handle, url)?;
-                }
-            }
             let page_id = format!("p_{}", short_id());
             ctx.page_id = Some(page_id.clone());
 
@@ -381,6 +414,7 @@ impl Daemon {
             // `data_store_for`.
             state.intercept = s.intercept;
             state.popups = s.popups;
+            state.lean = s.lean;
             for p in live {
                 // Dormant: the engine page is created lazily on
                 // first use, so startup stays instant and zombie

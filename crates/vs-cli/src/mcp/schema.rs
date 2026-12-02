@@ -56,6 +56,7 @@ fn base_tools() -> Vec<Value> {
         tool("vs_session", "Open (default) or close a session.", obj(&[
             ("op", str_prop("open | close.", false)),
             ("isolated", bool_prop("Own in-memory cookie jar.", false)),
+            ("lean", bool_prop("No images, fonts, media: less memory.", false)),
             ("intercept", bool_prop("Route through the daemon proxy for vs_net.", false)),
             ("popups", bool_prop("New windows become pages.", false)),
             ("ignore_https_errors", bool_prop("With intercept: accept any certificate.", false)),

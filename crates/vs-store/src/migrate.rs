@@ -26,6 +26,10 @@ const MIGRATIONS: &[(&str, &str)] = &[
         "0004_session_popups",
         include_str!("../migrations/0004_session_popups.sql"),
     ),
+    (
+        "0005_session_lean",
+        include_str!("../migrations/0005_session_lean.sql"),
+    ),
 ];
 
 /// Apply any not-yet-applied migrations against `conn`. Idempotent.

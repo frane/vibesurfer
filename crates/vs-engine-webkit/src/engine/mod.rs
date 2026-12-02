@@ -408,6 +408,15 @@ pub trait Engine {
         None
     }
 
+    /// Stop `page` from loading images, fonts and media from its next
+    /// load on: a lean page, for reading text with far less memory.
+    /// Popups the page opens inherit it.
+    fn block_resources(&mut self, _page: PageHandle) -> EngineResult<()> {
+        Err(EngineError::Other(
+            "this engine cannot block resources".into(),
+        ))
+    }
+
     /// Capabilities the daemon should advertise for this engine.
     fn capabilities(&self) -> EngineCapabilities;
 }

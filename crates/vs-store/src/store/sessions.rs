@@ -37,7 +37,17 @@ impl Store {
             isolated,
             intercept,
             popups: false,
+            lean: false,
         })
+    }
+
+    /// Make a session lean (see [`Session::lean`]).
+    pub fn set_session_lean(&mut self, id: &str, on: bool) -> Result<()> {
+        self.conn().execute(
+            "UPDATE sessions SET lean=?2 WHERE id=?1",
+            params![id, i64::from(on)],
+        )?;
+        Ok(())
     }
 
     /// Give a session real popup windows (see [`Session::popups`]).

@@ -181,6 +181,17 @@ impl Engine for WkBackend {
         Ok(())
     }
 
+    fn block_resources(&mut self, page: PageHandle) -> EngineResult<()> {
+        if self.lean_rules.is_none() {
+            self.lean_rules = Some(super::lean::compile(self.mtm)?);
+        }
+        let rules = self.lean_rules.clone().expect("compiled above");
+        let p = self.page_mut(page)?;
+        unsafe { p.ucc.addContentRuleList(&rules) };
+        super::lean::drop_back_forward_cache(&p.web_view);
+        Ok(())
+    }
+
     fn close(&mut self, page: PageHandle) -> EngineResult<()> {
         if let Some(p) = self.pages.remove(&page) {
             // A popup shares its opener's user content controller; only

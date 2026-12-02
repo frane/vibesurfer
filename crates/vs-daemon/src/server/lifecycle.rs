@@ -14,11 +14,17 @@ pub(super) fn handle_session_open(daemon: &Daemon, req: &Request) -> String {
     let popups = req.flags.contains_key("popups");
     let insecure = req.flags.contains_key("ignore-https-errors");
     let events = req.flags.contains_key("events");
+    let lean = req.flags.contains_key("lean");
     match daemon.session_open_full(policy.as_deref(), isolated, intercept, popups, insecure) {
         Ok(SessionOpenResponse { session_id, token }) => {
             // Page events from the start: the first page gets the shims.
             if events {
                 if let Err(e) = daemon.set_events(&session_id, true) {
+                    return format_daemon_error(&e);
+                }
+            }
+            if lean {
+                if let Err(e) = daemon.session_set_lean(&session_id) {
                     return format_daemon_error(&e);
                 }
             }

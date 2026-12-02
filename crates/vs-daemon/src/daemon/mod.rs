@@ -91,6 +91,8 @@ pub(crate) struct SessionState {
     pub(crate) emulation: serde_json::Map<String, serde_json::Value>,
     /// The emulation scripts every later document of the session runs, in order.
     pub(crate) emulation_scripts: Vec<String>,
+    /// Pages load no images, fonts or media (`vs session-open --lean`).
+    pub(crate) lean: bool,
 }
 
 impl SessionState {
@@ -106,6 +108,7 @@ impl SessionState {
             events: false,
             emulation: serde_json::Map::new(),
             emulation_scripts: Vec::new(),
+            lean: false,
         }
     }
 }
@@ -373,22 +376,10 @@ impl Daemon {
             (page.url.clone(), page.init_scripts.clone())
         };
         let (url, scripts) = url;
-        let store = self.data_store_for(session_id)?;
         // Dormant page (resurrected from the store): create the engine
         // page now, outside the map lock — engine calls dispatch to
         // the platform main thread and must not deadlock against it.
-        // With init scripts, open blank, install them, then load, so
-        // the first document already has them.
-        let handle = if scripts.is_empty() {
-            self.inner.engine.open(&url, &store)?
-        } else {
-            let h = self.inner.engine.open("about:blank", &store)?;
-            for s in &scripts {
-                self.inner.engine.add_init_script(h, s)?;
-            }
-            self.inner.engine.navigate(h, &url)?;
-            h
-        };
+        let handle = self.open_engine_page(session_id, &url, &scripts)?;
         self.apply_popups(session_id, handle);
         let mut sessions = self.inner.sessions.lock().expect("poisoned");
         let page = sessions

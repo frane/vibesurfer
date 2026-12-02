@@ -294,6 +294,10 @@ impl EngineRuntime {
         self.dispatch(move |e| e.add_init_script(page, &source))
     }
 
+    pub fn block_resources(&self, page: PageHandle) -> EngineResult<()> {
+        self.dispatch(move |e| e.block_resources(page))
+    }
+
     pub fn snapshot(&self, page: PageHandle) -> EngineResult<Tree> {
         self.dispatch(move |e| e.snapshot(page))
     }

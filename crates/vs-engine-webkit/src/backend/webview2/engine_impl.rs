@@ -67,6 +67,11 @@ impl Engine for Webview2Backend {
         Ok(())
     }
 
+    fn block_resources(&mut self, page: PageHandle) -> EngineResult<()> {
+        let web_view = self.page_mut(page)?.web_view.clone();
+        super::lean::block_resources(&web_view)
+    }
+
     fn enable_webauthn(&mut self, page: PageHandle) -> EngineResult<()> {
         // Document-start script for later loads, as on macOS, then the
         // document already loaded.

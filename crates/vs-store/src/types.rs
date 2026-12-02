@@ -51,6 +51,8 @@ impl ToSql for SessionStatus {
 }
 
 /// Row of `sessions`.
+// Each flag is its own independent column, set alone; not a state machine.
+#[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Session {
     pub id: String,
@@ -64,6 +66,8 @@ pub struct Session {
     pub intercept: bool,
     /// Pages open real popup windows instead of loading them in place.
     pub popups: bool,
+    /// Pages load no images, fonts or media.
+    pub lean: bool,
 }
 
 impl Session {
@@ -84,6 +88,7 @@ impl Session {
             isolated: row.get::<_, i64>("isolated")? != 0,
             intercept: row.get::<_, i64>("intercept")? != 0,
             popups: row.get::<_, i64>("popups")? != 0,
+            lean: row.get::<_, i64>("lean")? != 0,
         })
     }
 }

@@ -115,6 +115,8 @@ pub struct WpeBackend {
     /// `open_start`), and the next ticket.
     opening: HashMap<u64, Opening>,
     next_ticket: u64,
+    /// The lean pages' content filter, compiled on first use.
+    lean_filter: Option<webkit6::UserContentFilter>,
 }
 
 /// A page `open_start` began whose first load has not ended yet.
@@ -148,7 +150,46 @@ impl WpeBackend {
             tiles: HashMap::new(),
             opening: HashMap::new(),
             next_ticket: 0,
+            lean_filter: None,
         }
+    }
+
+    /// Compile [`LEAN_RULES`](crate::backend::common::LEAN_RULES) into a
+    /// content filter, once.
+    fn lean_filter(&mut self) -> EngineResult<webkit6::UserContentFilter> {
+        if let Some(f) = &self.lean_filter {
+            return Ok(f.clone());
+        }
+        let dir = std::env::temp_dir().join("vs-content-filters");
+        std::fs::create_dir_all(&dir).map_err(|e| EngineError::Other(format!("lean: {e}")))?;
+        let store = webkit6::UserContentFilterStore::new(&dir.to_string_lossy());
+        let slot: Rc<RefCell<Option<Result<webkit6::UserContentFilter, String>>>> = Rc::default();
+        let done = slot.clone();
+        let rules = glib::Bytes::from_static(crate::backend::common::LEAN_RULES.as_bytes());
+        store.save(
+            "vs-lean",
+            &rules,
+            None::<&webkit6::gio::Cancellable>,
+            move |r| {
+                *done.borrow_mut() = Some(r.map_err(|e| e.to_string()));
+            },
+        );
+        let check = slot.clone();
+        run_loop_until(move || check.borrow().is_some(), Duration::from_secs(10));
+        let result = slot.borrow_mut().take();
+        let filter = match result {
+            Some(Ok(f)) => f,
+            Some(Err(e)) => return Err(EngineError::Other(format!("lean rules: {e}"))),
+            None => {
+                return Err(EngineError::Timeout {
+                    budget: Duration::from_secs(10),
+                    primitive: "lean",
+                    detail: "content filter compile",
+                })
+            }
+        };
+        self.lean_filter = Some(filter.clone());
+        Ok(filter)
     }
 
     /// Pin the directory where `capture` writes PNGs. Defaults to a

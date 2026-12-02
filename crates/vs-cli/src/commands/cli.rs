@@ -79,6 +79,10 @@ pub enum Command {
         /// `vs net poll` as `ev` lines. For test clients.
         #[arg(long)]
         events: bool,
+        /// Pages load no images, fonts or media: far less memory and
+        /// faster loads when reading text. Screenshots show the gaps.
+        #[arg(long)]
+        lean: bool,
     },
     /// 2. Close the active session, or a whole sweep of them.
     #[command(visible_alias = "sc")]

@@ -153,6 +153,13 @@ fn build_node(v: &serde_json::Value) -> Option<Node> {
     })
 }
 
+/// Content-blocker rules for lean pages (no images, fonts or media).
+/// WebKit's format: macOS compiles it as a `WKContentRuleList`, Linux as
+/// a WebKitGTK `UserContentFilter`. Windows maps the same three kinds
+/// onto WebView2 resource contexts.
+#[cfg_attr(target_os = "windows", allow(dead_code))]
+pub(crate) const LEAN_RULES: &str = r#"[{"trigger":{"url-filter":".*","resource-type":["image","font","media"]},"action":{"type":"block"}}]"#;
+
 /// Document-start shim that cancels every trusted `dragstart`, on every
 /// backend.
 ///

@@ -120,6 +120,7 @@ pub fn build_cli(name: &str, args: &Value) -> Result<(Cli, CallOpts)> {
             popups: opt_bool(args, "popups").unwrap_or(false),
             ignore_https_errors: opt_bool(args, "ignore_https_errors").unwrap_or(false),
             events: opt_bool(args, "events").unwrap_or(false),
+            lean: opt_bool(args, "lean").unwrap_or(false),
         },
         "vs_session_close" => Command::SessionClose {
             all: opt_bool(args, "all").unwrap_or(false),

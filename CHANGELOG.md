@@ -6,6 +6,9 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `vs session-open --lean` (MCP `vs_session` `lean`): the session's pages load no images, fonts or media, blocked inside the engine on all three platforms (a WebKit content rule list on macOS, a WebKitGTK content filter on Linux, WebView2 resource filters on Windows). For reading pages: on sharp-search's 61-page bot benchmark, 5 pages at a time, peak memory fell from 4.5 GB to 3.4 GB and the median fetch from 6.3 s to 4.9 s, with the same 47 pages passing. Screenshots show the gaps. Cell `cell_lean_session_blocks_images`.
+
 ### Changed
 - MCP tool definitions shrank from 40 tools and 27,254 characters to 20 tools and about 9,700, a cost every agent pays on every request. Related commands share one tool with an `op`: `vs_session`, `vs_pointer` (move, click, hover, drag, wheel, drop), `vs_prompt` (form, wait, input, confirm, pending_url), `vs_record`, and `vs_open`, `vs_view`, `vs_mark`, `vs_viewport`, `vs_inspect`, `vs_auth` and `vs_status` take over goto, read and extract, annotate, layout, init scripts, cookies, and log and skill. The long how-to moved to the skill. The per-command tool names still work, so agents and saved tool permissions that use them are unaffected; the wire protocol and the CLI are unchanged.
 

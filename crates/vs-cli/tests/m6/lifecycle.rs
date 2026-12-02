@@ -396,6 +396,40 @@ fn cell_capture_reports_css_scale() {
     }
 }
 
+// A lean session's pages load no images; a normal session's do. The
+// image comes from the fixture server, so only the block can fail it.
+#[test]
+fn cell_lean_session_blocks_images() {
+    const PROBE: &str = "(function(){var i=new Image();window.__img='pending';\
+        i.onload=function(){window.__img='loaded'};\
+        i.onerror=function(){window.__img='blocked'};\
+        i.src='/img/pixel.gif?'+Date.now();return 1})()";
+    for _ in each_available_backend() {
+        for (lean, want) in [(true, "blocked"), (false, "loaded")] {
+            let ctx = TestContext::start();
+            let args: &[&str] = if lean {
+                &["session-open", "--lean"]
+            } else {
+                &["session-open"]
+            };
+            assert_ok("session-open", &ctx.vs(args));
+            let r = ctx.vs(&["open", &ctx.url("/static.html")]);
+            assert_ok("open", &r);
+            let page = body_first(&r);
+            eval_js(&ctx, &page, PROBE);
+            let mut got = String::new();
+            for _ in 0..50 {
+                settle(100);
+                got = eval_js(&ctx, &page, "window.__img");
+                if !got.contains("pending") {
+                    break;
+                }
+            }
+            assert!(got.contains(want), "lean={lean}: image {got}, want {want}");
+        }
+    }
+}
+
 // vs_goto navigates a page in place: same page id, new document,
 // fresh refs. Much cheaper than open (reuses the web view).
 //

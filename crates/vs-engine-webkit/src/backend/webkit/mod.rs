@@ -28,6 +28,7 @@ mod headless_webview;
 mod headless_window;
 mod input;
 mod inspector_handler;
+mod lean;
 mod loopback;
 mod nav_delegate;
 mod popups;
@@ -139,6 +140,8 @@ pub struct WkBackend {
     /// Per proxied data store (by address): whether its last
     /// navigation went to a loopback host. See `wants_loopback`.
     loopback_hint: HashMap<usize, bool>,
+    /// The lean pages' content rule list, compiled on first use.
+    lean_rules: Option<Retained<objc2_web_kit::WKContentRuleList>>,
 }
 
 impl WkBackend {
@@ -152,6 +155,7 @@ impl WkBackend {
             isolated_stores: HashMap::new(),
             popup_queue: PopupQueue::default(),
             loopback_hint: HashMap::new(),
+            lean_rules: None,
         }
     }
 

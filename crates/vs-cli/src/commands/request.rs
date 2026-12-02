@@ -18,8 +18,12 @@ impl Command {
                 popups,
                 ignore_https_errors,
                 events,
+                lean,
             } => {
                 let mut r = Request::new("vs_session_open");
+                if *lean {
+                    r = r.flag("lean");
+                }
                 if let Some(p) = policy {
                     r = r.flag_value("policy", p.clone());
                 }
