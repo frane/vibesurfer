@@ -19,12 +19,96 @@ pub struct CallOpts {
     pub thumb_page: Option<String>,
 }
 
+/// Map a call to a listed (merged) tool onto the per-command tool name
+/// and arguments it stands for. Those per-command names are what
+/// vibesurfer listed before the merge; `tools/call` still accepts them,
+/// unlisted, so existing agents and saved permissions keep working.
+pub fn canonical(name: &str, args: &Value) -> Result<(String, Value)> {
+    let op = opt_str(args, "op").unwrap_or_default();
+    let has = |k: &str| args.get(k).is_some_and(|v| !v.is_null());
+    let bad = |tool: &str| anyhow!("{tool}: unknown op `{op}`");
+    let mut a = args.clone();
+    let legacy = match name {
+        "vs_session" => match op.as_str() {
+            "" | "open" => "vs_session_open",
+            "close" => "vs_session_close",
+            _ => return Err(bad(name)),
+        },
+        "vs_open" if has("page") => "vs_goto",
+        "vs_view" if has("schema") => "vs_extract",
+        "vs_view" if has("ref") => "vs_read",
+        "vs_auth" if opt_str(args, "sub").as_deref() == Some("cookies") => {
+            let rest: Vec<Value> = args
+                .get("rest")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            a["page"] = rest.first().cloned().unwrap_or(Value::Null);
+            a["op"] = rest.get(1).cloned().unwrap_or(Value::Null);
+            a["json"] = rest.get(2).cloned().unwrap_or(Value::Null);
+            "vs_cookies"
+        }
+        "vs_pointer" => match op.as_str() {
+            "move" => "vs_move_to",
+            "click" => "vs_click_at",
+            "hover" => "vs_hover_at",
+            "wheel" => "vs_wheel",
+            "drop" => "vs_drop",
+            "drag" => {
+                a["x1"] = args.get("x").cloned().unwrap_or(Value::Null);
+                a["y1"] = args.get("y").cloned().unwrap_or(Value::Null);
+                "vs_drag"
+            }
+            "" => return Err(anyhow!("vs_pointer: missing op")),
+            _ => return Err(bad(name)),
+        },
+        "vs_prompt" => match op.as_str() {
+            "form" => "vs_prompt_form",
+            "wait" => "vs_prompt_form_wait",
+            "input" => "vs_prompt_input",
+            "confirm" => "vs_prompt_confirm",
+            "pending_url" => "vs_pending_url",
+            "" => return Err(anyhow!("vs_prompt: missing op")),
+            _ => return Err(bad(name)),
+        },
+        "vs_record" => match op.as_str() {
+            "start" => "vs_record_start",
+            "stop" => "vs_record_stop",
+            "" => return Err(anyhow!("vs_record: missing op")),
+            _ => return Err(bad(name)),
+        },
+        "vs_inspect" if opt_str(args, "kind").as_deref() == Some("init-script") => {
+            a["source"] = args
+                .get("args")
+                .and_then(|v| v.get(0))
+                .cloned()
+                .unwrap_or(Value::Null);
+            "vs_init_script"
+        }
+        "vs_viewport" if has("refs") => "vs_layout",
+        "vs_mark" if has("target") => "vs_annotate",
+        "vs_status" => match op.as_str() {
+            "" | "status" => "vs_status",
+            "log" => "vs_log",
+            "skill" => {
+                a["sub"] = Value::from(if has("name") { "show" } else { "list" });
+                "vs_skill"
+            }
+            _ => return Err(bad(name)),
+        },
+        other => other,
+    };
+    Ok((legacy.to_string(), a))
+}
+
 /// Build a `crate::commands::Cli` from an MCP tool call. Returns an
 /// error if the arguments don't match what the primitive needs.
 pub fn build_cli(name: &str, args: &Value) -> Result<(Cli, CallOpts)> {
+    let (name, args) = canonical(name, args)?;
+    let (name, args) = (name.as_str(), &args);
     let thumbs_env = std::env::var("VS_THUMBS").is_ok_and(|v| v == "1");
     let mut opts = CallOpts::default();
-    if matches!(name, "vs_act" | "vs_open") {
+    if matches!(name, "vs_act" | "vs_open" | "vs_goto") {
         opts.thumb = opt_bool(args, "capture").unwrap_or(thumbs_env);
         opts.thumb_page = opt_str(args, "page");
     }
@@ -479,11 +563,14 @@ mod tests {
                      the helpers' sentinel must be stripped by `obj()`",
                 );
             }
-            // And the parent `required` array exists and is a list.
-            assert!(
-                schema.get("required").and_then(Value::as_array).is_some(),
-                "{name}: parent `required` array missing",
-            );
+            // A parent `required`, when present, is a non-empty list
+            // (an empty one is left out to save bytes).
+            if let Some(req) = schema.get("required") {
+                assert!(
+                    req.as_array().is_some_and(|a| !a.is_empty()),
+                    "{name}: `required` must be a non-empty array when present",
+                );
+            }
         }
     }
 
@@ -527,8 +614,31 @@ mod tests {
             "trace",
             "events",
         ];
-        // One tool for a command with subcommands.
-        let renamed = [("record", "vs_record_start")];
+        // Commands that share a merged tool.
+        let renamed = [
+            ("record", "vs_record"),
+            ("session-open", "vs_session"),
+            ("session-close", "vs_session"),
+            ("goto", "vs_open"),
+            ("read", "vs_view"),
+            ("move-to", "vs_pointer"),
+            ("click-at", "vs_pointer"),
+            ("hover-at", "vs_pointer"),
+            ("drag", "vs_pointer"),
+            ("wheel", "vs_pointer"),
+            ("drop", "vs_pointer"),
+            ("prompt-input", "vs_prompt"),
+            ("prompt-form", "vs_prompt"),
+            ("prompt-form-wait", "vs_prompt"),
+            ("prompt-confirm", "vs_prompt"),
+            ("init-script", "vs_inspect"),
+            ("layout", "vs_viewport"),
+            ("annotate", "vs_mark"),
+            ("log", "vs_status"),
+            ("skill", "vs_status"),
+            ("extract", "vs_view"),
+            ("cookies", "vs_auth"),
+        ];
         let tools: Vec<String> = list(false)
             .iter()
             .filter_map(|t| t["name"].as_str().map(str::to_string))
@@ -544,6 +654,128 @@ mod tests {
             );
             assert!(tools.contains(&want), "`vs {cli}` has no MCP tool {want}");
         }
+    }
+
+    /// The per-command names listed before the merge still build, so
+    /// agents and saved tool permissions that use them keep working.
+    #[test]
+    fn pre_merge_tool_names_still_build() {
+        let legacy = [
+            "vs_session_open",
+            "vs_session_close",
+            "vs_goto",
+            "vs_read",
+            "vs_move_to",
+            "vs_click_at",
+            "vs_hover_at",
+            "vs_drag",
+            "vs_wheel",
+            "vs_drop",
+            "vs_prompt_input",
+            "vs_prompt_form",
+            "vs_prompt_form_wait",
+            "vs_prompt_confirm",
+            "vs_pending_url",
+            "vs_record_start",
+            "vs_record_stop",
+            "vs_init_script",
+            "vs_layout",
+            "vs_annotate",
+            "vs_log",
+            "vs_skill",
+            "vs_extract",
+            "vs_cookies",
+        ];
+        for name in legacy {
+            if let Err(e) = build_cli(name, &json!({})) {
+                assert!(!e.to_string().contains("unknown tool"), "{name}: {e}");
+            }
+        }
+    }
+
+    /// Each merged op lands on the command the old tool built.
+    #[test]
+    fn merged_ops_build_the_old_commands() {
+        let cmd = |name: &str, args: Value| build_cli(name, &args).unwrap().0.command;
+        assert!(matches!(
+            cmd(
+                "vs_pointer",
+                json!({"op": "click", "page": "p", "x": 1, "y": 2, "token": "t"})
+            ),
+            Command::ClickAt { .. }
+        ));
+        let Command::Drag { x1, y1, x2, y2, .. } = cmd(
+            "vs_pointer",
+            json!({"op": "drag", "page": "p", "x": 1, "y": 2, "x2": 3, "y2": 4, "token": "t"}),
+        ) else {
+            panic!("not a drag");
+        };
+        assert_eq!((x1, y1, x2, y2), (1.0, 2.0, 3.0, 4.0));
+        assert!(matches!(
+            cmd("vs_open", json!({"url": "u", "page": "p"})),
+            Command::Goto { .. }
+        ));
+        assert!(matches!(
+            cmd("vs_open", json!({"url": "u"})),
+            Command::Open { .. }
+        ));
+        assert!(matches!(
+            cmd("vs_view", json!({"page": "p", "ref": 3})),
+            Command::Read { .. }
+        ));
+        assert!(matches!(
+            cmd("vs_prompt", json!({"op": "wait", "form": "f"})),
+            Command::PromptFormWait { .. }
+        ));
+        let Command::InitScript { source, .. } = cmd(
+            "vs_inspect",
+            json!({"page": "p", "kind": "init-script", "args": ["1+1"]}),
+        ) else {
+            panic!("not an init script");
+        };
+        assert_eq!(source, "1+1");
+        assert!(matches!(
+            cmd("vs_viewport", json!({"page": "p", "refs": [1, 2]})),
+            Command::Layout { .. }
+        ));
+        assert!(matches!(
+            cmd("vs_mark", json!({"target": "page", "key": "k"})),
+            Command::Annotate { .. }
+        ));
+        let Command::Skill { sub, .. } = cmd("vs_status", json!({"op": "skill", "name": "x"}))
+        else {
+            panic!("not skill");
+        };
+        assert_eq!(sub.as_deref(), Some("show"));
+        assert!(matches!(
+            cmd("vs_session", json!({})),
+            Command::SessionOpen { .. }
+        ));
+        let Command::Cookies { page, op, data } = cmd(
+            "vs_auth",
+            json!({"sub": "cookies", "rest": ["p", "set", "[]"]}),
+        ) else {
+            panic!("not cookies");
+        };
+        assert_eq!(
+            (page.as_str(), op.as_str(), data.as_deref()),
+            ("p", "set", Some("[]"))
+        );
+        assert!(matches!(
+            cmd(
+                "vs_view",
+                json!({"page": "p", "schema": "table", "token": "t"})
+            ),
+            Command::Extract { .. }
+        ));
+        assert!(build_cli("vs_pointer", &json!({"op": "fly", "page": "p"})).is_err());
+    }
+
+    /// The definitions are a per-request token cost; keep them small.
+    #[test]
+    fn tool_definitions_stay_small() {
+        let size = serde_json::to_string(&list(false)).unwrap().len();
+        assert!(size < 10_000, "tool definitions grew to {size} chars");
     }
 
     #[test]

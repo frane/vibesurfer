@@ -6,6 +6,9 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+### Changed
+- MCP tool definitions shrank from 40 tools and 27,254 characters to 20 tools and about 9,700, a cost every agent pays on every request. Related commands share one tool with an `op`: `vs_session`, `vs_pointer` (move, click, hover, drag, wheel, drop), `vs_prompt` (form, wait, input, confirm, pending_url), `vs_record`, and `vs_open`, `vs_view`, `vs_mark`, `vs_viewport`, `vs_inspect`, `vs_auth` and `vs_status` take over goto, read and extract, annotate, layout, init scripts, cookies, and log and skill. The long how-to moved to the skill. The per-command tool names still work, so agents and saved tool permissions that use them are unaffected; the wire protocol and the CLI are unchanged.
+
 ## [0.3.2] - 2026-12-02
 
 ### Added

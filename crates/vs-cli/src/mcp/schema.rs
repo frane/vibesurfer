@@ -1,12 +1,16 @@
 #![allow(clippy::too_many_lines)]
-//! The JSON Schema of every MCP tool, for `tools/list`: one tool per
-//! agent-facing `vs` command, named after its wire primitive.
+//! The JSON Schema of every MCP tool, for `tools/list`.
+//!
+//! Every definition is sent to the model on every request, so the list
+//! is kept small: related commands share one tool with an `op`
+//! (`vs_pointer`, `vs_prompt`, `vs_record`, `vs_session`, `vs_status`,
+//! `vs_mark`), and the long how-to lives in the skill, not here.
+//! [`super::tools::canonical`] maps each merged call onto the per-command
+//! tool names, which `tools/call` still accepts.
 
 use serde_json::{json, Value};
 
-/// JSON Schema list for `tools/list`. Each tool's name matches the
-/// vibesurfer wire primitive (`vs_open`, `vs_view`, …), so an MCP
-/// client can recognize them by their wire name.
+/// JSON Schema list for `tools/list`.
 /// `ui` adds the MCP Apps wiring (SEP-1865): `_meta.ui` on vs_watch
 /// pointing at the live panel, plus the app-only vs_live_frame tool
 /// the panel polls. Off unless the client declared the
@@ -19,9 +23,11 @@ pub fn list(ui: bool) -> Vec<Value> {
                 t["_meta"] = json!({ "ui": { "resourceUri": LIVE_PANEL_URI } });
             }
         }
-        let mut frame = tool("vs_live_frame", "One live frame of a page as an image block. Polled by the live panel; not for the model.", obj(&[
-            ("page", str_prop("Page id.", true)),
-        ]));
+        let mut frame = tool(
+            "vs_live_frame",
+            "One live frame of a page as an image block. Polled by the live panel; not for the model.",
+            obj(&[page()]),
+        );
         frame["_meta"] = json!({ "ui": { "visibility": ["app"] } });
         tools.push(frame);
     }
@@ -31,258 +37,187 @@ pub fn list(ui: bool) -> Vec<Value> {
 /// URI of the live-view panel resource.
 pub const LIVE_PANEL_URI: &str = "ui://vibesurfer/live-panel";
 
+const MODE: &str = "human (default) | careful | robotic.";
+
+fn page() -> (&'static str, Value) {
+    ("page", str_prop("", true))
+}
+
+fn token() -> (&'static str, Value) {
+    ("token", str_prop("State token from the last read.", true))
+}
+
+fn opt_token() -> (&'static str, Value) {
+    ("token", str_prop("State token from the last read.", false))
+}
+
 fn base_tools() -> Vec<Value> {
     vec![
-        tool("vs_session_open", "Create a vibesurfer session. Writes the active-session pointer.", obj(&[
-            ("policy", str_prop("Optional policy id (e.g. \"strict\", \"default\").", false)),
-            ("isolated", bool_prop("Own in-memory cookie/storage jar, shared by this session's pages only, discarded on close. Default: the shared persistent jar.", false)),
-            ("intercept", bool_prop("Route pages through a daemon HTTP proxy for `vs net` (observe/hold/fulfill/abort requests). Implies an own jar.", false)),
-            ("popups", bool_prop("Open target=_blank links and window.open() as new pages in the session instead of in place.", false)),
-            ("ignore_https_errors", bool_prop("With intercept: accept any upstream certificate (self-signed dev servers).", false)),
+        tool("vs_session", "Open (default) or close a session.", obj(&[
+            ("op", str_prop("open | close.", false)),
+            ("isolated", bool_prop("Own in-memory cookie jar.", false)),
+            ("intercept", bool_prop("Route through the daemon proxy for vs_net.", false)),
+            ("popups", bool_prop("New windows become pages.", false)),
+            ("ignore_https_errors", bool_prop("With intercept: accept any certificate.", false)),
+            ("policy", str_prop("Policy id.", false)),
+            ("all", bool_prop("close: every session.", false)),
+            ("idle_for", str_prop("close: those idle this long (2h).", false)),
         ])),
-        tool("vs_session_close", "Close the active session. `all` closes every session in the workspace and `idle_for` (e.g. \"2h\") closes only those untouched that long — the cleanup for sessions left behind by agents that died without closing.", obj(&[
-            ("all", bool_prop("Close every session, not just this caller's.", false)),
-            ("idle_for", str_prop("Close sessions untouched for at least this long (2h, 90m, 30s).", false)),
+        tool("vs_open", "Open a URL in a new page, or in `page` in place (faster).", obj(&[
+            ("url", str_prop("", true)),
+            ("page", str_prop("Navigate this page instead.", false)),
+            ("capture", bool_prop("Attach a screenshot.", false)),
         ])),
-        tool("vs_open", "Open a page in the active session.", obj(&[
-            ("url", str_prop("URL to navigate to.", true)),
-            ("capture", bool_prop("Attach a screenshot image block to the result. Default false; VS_THUMBS=1 forces on.", false)),
+        tool("vs_close", "Close a page.", obj(&[page()])),
+        tool("vs_view", "A11y tree of a page: full first, deltas after. With ref, that node's full text; with schema (list | table, needs token), structured data.", obj(&[
+            page(),
+            ("full", bool_prop("", false)),
+            ("ref", uint_prop("", false)),
+            ("schema", str_prop("", false)),
+            opt_token(),
         ])),
-        tool("vs_goto", "Navigate an existing page to a URL in place, reusing its web view (much faster than vs_open for successive navigations). Refs are fresh afterward. Returns the page id + new token.", obj(&[
-            ("page", str_prop("Page id to navigate.", true)),
-            ("url", str_prop("URL to navigate to.", true)),
+        tool("vs_act", "Act on a ref or mark: click | fill | scroll | key | submit | hover | focus.", obj(&[
+            page(),
+            ("op", str_prop("", true)),
+            ("ref", uint_prop("Ref, or give `mark`.", false)),
+            ("mark", str_prop("Mark name.", false)),
+            ("value", str_prop("Text for fill, chord for key.", false)),
+            token(),
+            ("group", str_prop("Audit group label.", false)),
+            ("mode", str_prop("careful (default) | human | robotic.", false)),
+            ("capture", bool_prop("Attach a screenshot.", false)),
         ])),
-        tool("vs_close", "Close a page.", obj(&[
-            ("page", str_prop("Page id (e.g. p_xxxxxx).", true)),
+        tool("vs_pointer", "Trusted mouse input at CSS px: move | click | hover | drag (to x2,y2) | wheel (dx,dy) | drop (files, data).", obj(&[
+            page(),
+            ("op", str_prop("", true)),
+            ("x", num_prop("", true)),
+            ("y", num_prop("", true)),
+            ("x2", num_prop("", false)),
+            ("y2", num_prop("", false)),
+            ("dx", num_prop("", false)),
+            ("dy", num_prop("", false)),
+            opt_token(),
+            ("mode", str_prop(MODE, false)),
+            ("button", str_prop("left | right | middle.", false)),
+            ("count", num_prop("2 or 3: multi-click.", false)),
+            ("modifiers", str_prop("shift,ctrl,alt,meta.", false)),
+            ("files", json!({ "type": "array", "items": { "type": "string" } })),
+            ("data", json!({ "type": "object", "description": "MIME type to string." })),
         ])),
-        tool("vs_view", "Snapshot the a11y tree of a page. First call after open is a full tree; subsequent calls are deltas unless --full is set. `? captcha_visible <provider> <state>` means a bot challenge gates the page; the node carries challenge=<provider>:<state> and challenge_box=x,y,w,h. Solve it like anything the tree cannot address: vs_capture, then vs_click_at at (x+28, y+h/2). Never write a token into the response field.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("full", bool_prop("Force a full re-baseline instead of a delta.", false)),
+        tool("vs_type", "Trusted keystrokes into the focused element.", obj(&[
+            page(),
+            ("text", str_prop("", true)),
+            ("secret", bool_prop("Redact in the audit log.", false)),
+            ("mode", str_prop(MODE, false)),
         ])),
-        tool("vs_read", "Read the full text of a single ref on a page.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("ref", uint_prop("Ref number from a previous vs_view.", true)),
+        tool("vs_wait", "Wait for stable | text | ref-appears | ref-gone | net-idle | token-change.", obj(&[
+            page(),
+            ("cond", str_prop("", true)),
+            ("value", str_prop("Text or ref.", false)),
+            ("timeout", uint_prop("ms, default 5000.", false)),
         ])),
-        tool("vs_act", "Perform an action on a ref, or on a mark taken earlier with vs_mark. Requires the state token from the most recent vs_view (optimistic concurrency). A click that opens a new window (target=_blank, window.open) loads in this page and returns after it navigates.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("ref", uint_prop("Ref number. Give this or `mark`.", false)),
-            ("mark", str_prop("Mark name, instead of `ref`. Resolves to whatever ref carries the mark now, so it survives a re-render; warns `mark_reaimed` when the ref moved.", false)),
-            ("op", str_prop("One of: click, fill, scroll, key, submit, hover, focus.", true)),
-            ("value", str_prop("Optional value (text for fill, key chord for key, etc.).", false)),
-            ("token", str_prop("State token from the most recent read.", true)),
-            ("group", str_prop("Optional audit-group label (e.g. \"login-flow\").", false)),
-            ("mode", str_prop("Ref-click cursor motion: careful (default, fast, trusted), human (slow humanized path for detector-scored flows), robotic (teleport). macOS native click only.", false)),
-            ("capture", bool_prop("Attach a screenshot image block to the result. Default false; VS_THUMBS=1 forces on.", false)),
+        tool("vs_find", "Search text across the session's pages.", obj(&[
+            ("query", str_prop("", true)),
         ])),
-        tool("vs_prompt_input", "Prompt the human at the local terminal for a value, then fill it into a ref. The agent that invokes this never sees the value the user types — vs reads from /dev/tty itself and ships the bytes to the daemon, which writes them into the field via the trusted prototype-setter fill path. Use --secret for passwords, TANs, credit-card numbers, and anything else the agent should not see.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("ref", uint_prop("Ref number of the input field.", true)),
-            ("message", str_prop("Prompt text shown to the human. Include the field label and any disambiguating context (e.g. \"Flatex Kundennummer:\", \"TAN sent to your phone:\").", true)),
-            ("secret", bool_prop("Disable terminal echo while reading. Default: false. Set true for any credential.", false)),
-            ("token", str_prop("State token from the most recent read.", true)),
-            ("group", str_prop("Optional audit-group label.", false)),
+        tool("vs_capture", "Screenshot: viewport, a ref, or full_page. Reports scale=S: image px / S = CSS px.", obj(&[
+            page(),
+            ("ref", uint_prop("Element to capture.", false)),
+            ("full_page", bool_prop("Whole document.", false)),
         ])),
-        tool("vs_prompt_form", "Ask the human for several values at once (e.g. a full login) via a browser form. Returns `form\\t<id>` and `url\\t<localhost URL, valid 10 min, single submit>` immediately. Relay the URL to the user verbatim, then call vs_prompt_form_wait with the form id. Opening or reloading the URL does not use it up, so a link preview cannot break it. The daemon fills each ref on submit; you never see the values.", obj(&[
-            ("page", str_prop("Page id.", true)),
+        tool("vs_prompt", "Values from the human, never seen by you. form: relay the url, then op wait with the form id (TIMEOUT means call wait again). input: one field via the terminal. confirm: Enter to proceed. pending_url: one form for every pending entry.", obj(&[
+            ("op", str_prop("form | wait | input | confirm | pending_url.", true)),
+            ("page", str_prop("", false)),
             ("fields", json!({
                 "type": "array",
-                "description": "Fields in fill order.",
-                "required": true,
+                "description": "form: fields in fill order.",
                 "items": {
                     "type": "object",
                     "properties": {
-                        "ref": {"type": "integer", "description": "Ref number of the input to fill."},
-                        "label": {"type": "string", "description": "Human-facing label shown on the form (e.g. \"Flatex Kundennummer\")."},
-                        "secret": {"type": "boolean", "description": "Render as a masked password input. Default false."}
+                        "ref": {"type": "integer"},
+                        "label": {"type": "string"},
+                        "secret": {"type": "boolean"}
                     },
                     "required": ["ref", "label"]
                 }
             })),
-            ("token", str_prop("State token from the most recent read.", true)),
-            ("group", str_prop("Optional audit-group label.", false)),
+            ("form", str_prop("wait: form id.", false)),
+            ("ref", uint_prop("input: field.", false)),
+            ("message", str_prop("Text shown.", false)),
+            ("secret", bool_prop("", false)),
+            opt_token(),
+            ("timeout_ms", uint_prop("", false)),
+            ("group", str_prop("", false)),
         ])),
-        tool("vs_prompt_form_wait", "Park until the vs_prompt_form form is submitted, then fill the refs in order. Returns the new state token. Call right after relaying the URL. `! TIMEOUT` (\\\"still waiting\\\") means the form and its URL are live and the human has not finished: call again with the same form id, do not mint a new form or tell the user the link is dead. Only `cancelled` and `unknown` are dead.", obj(&[
-            ("form", str_prop("Form id from vs_prompt_form.", true)),
-            ("timeout_ms", uint_prop("How long to wait, in milliseconds. Default 300000 (5 min).", false)),
+        tool("vs_watch", "Live-view URL of a page for the human.", obj(&[page()])),
+        tool("vs_record", "Record a page to MP4 (start, then stop for the path).", obj(&[
+            page(),
+            ("op", str_prop("start | stop.", true)),
+            ("fps", uint_prop("1-30.", false)),
+            ("width", uint_prop("", false)),
+            ("retina", bool_prop("", false)),
+            ("format", str_prop("mp4 | webm.", false)),
         ])),
-        tool("vs_watch", "Mint a read-only live-view URL for a page (~1 fps screenshots while open, 30 min). Relay it so the human can watch the browser work. Returns `url\\t<URL>`.", obj(&[
-            ("page", str_prop("Page id.", true)),
+        tool("vs_download", "Save a file to disk. With url, fetched inside the page with its cookies; without, the newest download the page started.", obj(&[
+            page(),
+            ("url", str_prop("", false)),
+            ("dest", str_prop("File name.", false)),
+            ("list", bool_prop("", false)),
+            ("id", uint_prop("Entry from list.", false)),
+            ("timeout_ms", uint_prop("", false)),
         ])),
-        tool("vs_record_start", "Start recording a page to an H.264 MP4 (plays natively everywhere). Captures frames until vs_record_stop. Returns `path\\t<file>`. One recording per page. Downscaled to 960px wide by default.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("fps", uint_prop("Frames per second, clamped 1..=30. Default 24.", false)),
-            ("width", uint_prop("Downscale width in px. Smaller = faster encode, lighter files. Default 960. Ignored with retina.", false)),
-            ("retina", bool_prop("Record at full device (retina) resolution instead of the downscale. Much larger and heavier.", false)),
-            ("format", str_prop("mp4 (default) or webm (VP8).", false)),
+        tool("vs_auth", "Saved logins: save | load | list | clear | import | webauthn, args in rest. cookies: rest [page, list | set | clear, json].", obj(&[
+            ("sub", str_prop("", true)),
+            ("rest", json!({ "type": "array", "items": { "type": "string" } })),
         ])),
-        tool("vs_record_stop", "Stop recording a page, flush the encoder, and return `path\\t<mp4 file>`.", obj(&[
-            ("page", str_prop("Page id.", true)),
+        tool("vs_inspect", "Engine state: console | network | request | eval | storage | scripts | script | dom | performance | response | cookie-events | init-script.", obj(&[
+            page(),
+            ("kind", str_prop("", true)),
+            ("args", json!({ "type": "array", "items": { "type": "string" }, "description": "[expr] for eval, [source] for init-script." })),
+            ("frame", str_prop("eval: subframe URL or #N.", false)),
+            ("since", str_prop("", false)),
+            ("level", str_prop("", false)),
+            ("status", str_prop("", false)),
+            ("max", str_prop("", false)),
+            ("full", bool_prop("", false)),
+            ("unsafe_log", bool_prop("", false)),
         ])),
-        tool("vs_pending_url", "Mint a single-use localhost URL where the human can fulfill every pending prompt entry as one browser form. Returns `url\\t<URL>`.", obj(&[])),
-
-        tool("vs_prompt_confirm", "Block until the human at the local terminal presses Enter. Returns `ok` on confirm or aborts on EOF / Ctrl-C. Use as a human-in-loop gate before a sensitive vs_act click (e.g. \"about to transfer $5000 — Enter to confirm\"). No state change; the next call after this still uses whatever state token the agent already had.", obj(&[
-            ("page", str_prop("Page id (passed for audit context; the primitive itself does not touch the page).", true)),
-            ("message", str_prop("Prompt text shown to the human. State what they are confirming.", true)),
+        tool("vs_net", "Intercept sessions: poll (wait_ms) | route (state on/off) | continue | fulfill | abort | fetch | body | dialog (action accept/dismiss, text). Ops but poll and route take id.", obj(&[
+            ("op", str_prop("", true)),
+            ("id", uint_prop("", false)),
+            ("wait_ms", uint_prop("", false)),
+            ("state", str_prop("", false)),
+            ("action", str_prop("", false)),
+            ("text", str_prop("", false)),
+            ("url", str_prop("", false)),
+            ("method", str_prop("", false)),
+            ("headers", json!({ "type": "array", "items": { "type": "string" }, "description": "\"name: value\" lines." })),
+            ("body_b64", str_prop("", false)),
+            ("status", uint_prop("", false)),
+            ("error", str_prop("", false)),
         ])),
-        tool("vs_move_to", "Move the cursor to (x, y) along a humanized Bezier path. Trusted (isTrusted=true) on all platforms.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("x", num_prop("Target X in CSS pixels (client space, top-left origin).", true)),
-            ("y", num_prop("Target Y in CSS pixels.", true)),
-            ("mode", str_prop("Input mode: human | careful | robotic. Default: human.", false)),
+        tool("vs_viewport", "Set the viewport (spec: preset or WxH), or with refs get their layout boxes.", obj(&[
+            page(),
+            ("spec", str_prop("", false)),
+            ("dpr", uint_prop("", false)),
+            ("zoom", num_prop("", false)),
+            ("refs", json!({ "type": "array", "items": { "type": "integer" } })),
         ])),
-        tool("vs_click_at", "Click at exact coordinates. Trusted (isTrusted=true) on every engine; the Bezier lead-in from the last cursor position simulates real user motion. Reaches what the tree cannot: canvas, WebGL, map tiles, PDF viewers, cross-origin iframes, closed shadow roots (captchas). Loop vs_capture -> act -> vs_capture; the tree often will not change, so verify visually. Keep the viewport fixed between capture and click. A new-window link or form loads in this page.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("x", num_prop("Click X in CSS pixels.", true)),
-            ("y", num_prop("Click Y in CSS pixels.", true)),
-            ("token", str_prop("State token from the most recent read.", true)),
-            ("mode", str_prop("Input mode: human | careful | robotic. Default: human.", false)),
-            ("button", str_prop("left | right | middle. Default left.", false)),
-            ("count", num_prop("2 for a double click, 3 for a triple click.", false)),
-            ("modifiers", str_prop("Held keys, comma-separated: shift,ctrl,alt,meta.", false)),
+        tool("vs_mark", "Name a ref (then act on mark:NAME), or annotate a target (ref:N | mark:NAME | page) with key/value.", obj(&[
+            ("page", str_prop("", false)),
+            ("ref", uint_prop("", false)),
+            ("name", str_prop("", false)),
+            opt_token(),
+            ("target", str_prop("", false)),
+            ("key", str_prop("", false)),
+            ("value", str_prop("", false)),
         ])),
-tool("vs_type", "Type text into the FOCUSED element with trusted keystrokes (real keydown/beforeinput/input, isTrusted=true). Use for rich-text editors (DraftJS/ProseMirror/contenteditable) and framework inputs where vs_act fill is ignored. Place the caret first with vs_click_at. Use --secret for credentials.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("text", str_prop("Text to type into the focused element.", true)),
-            ("secret", bool_prop("Redact the text in the audit log (length only). Default false.", false)),
-            ("mode", str_prop("Cadence: human | careful | robotic. Default human.", false)),
-        ])),
-        tool("vs_hover_at", "Hover at coordinates without clicking.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("x", num_prop("Hover X in CSS pixels.", true)),
-            ("y", num_prop("Hover Y in CSS pixels.", true)),
-            ("mode", str_prop("Input mode: human | careful | robotic. Default: human.", false)),
-        ])),
-        tool("vs_cookies", "The page's cookie jar, HttpOnly included: op list | clear | set (json: array of {name, value, domain, path, expires_unix?, secure, http_only, same_site?}). Returns the jar as JSON.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("op", str_prop("list | set | clear.", true)),
-            ("json", str_prop("JSON array of cookies, for set.", false)),
-        ])),
-        tool("vs_drop", "Drop files and strings onto (x, y) as a native drag from another app: trusted dragenter, dragover, drop. Returns accepted or refused.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("x", num_prop("X in CSS pixels.", true)),
-            ("y", num_prop("Y in CSS pixels.", true)),
-            ("files", json!({ "type": "array", "items": { "type": "string" }, "description": "File paths." })),
-            ("data", json!({ "type": "object", "additionalProperties": { "type": "string" }, "description": "MIME type to string, e.g. {\"text/plain\": \"hi\"}." })),
-        ])),
-        tool("vs_inspect", "Engine state of a page. kind: console | network | request <seq> | eval <expr> | storage <scope> | scripts | script <seq> | dom | performance | response | cookie-events. Kind-specific positionals go in args.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("kind", str_prop("What to inspect (see description).", true)),
-            ("args", json!({ "type": "array", "items": { "type": "string" }, "maxItems": 3, "description": "Positionals after kind, e.g. [\"document.title\"] for eval." })),
-            ("frame", str_prop("eval only: the subframe with this URL, or #N (Nth subframe, newest first). Cross-origin too.", false)),
-            ("since", str_prop("Only entries after this sequence number.", false)),
-            ("level", str_prop("console only: minimum level.", false)),
-            ("status", str_prop("network only: status filter.", false)),
-            ("max", str_prop("Most entries to return.", false)),
-            ("full", bool_prop("Do not truncate values.", false)),
-            ("unsafe_log", bool_prop("Write the unredacted expression to the audit log.", false)),
-        ])),
-        tool("vs_init_script", "Run JavaScript at document start in every later document of the page, before its own scripts (like Playwright's addInitScript). The current document is not touched.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("source", str_prop("JavaScript source.", true)),
-        ])),
-        tool("vs_net", "Requests and dialogs of an intercept/popups session. op: poll (print and clear events: req/res/fin/fail/sw/dialog/page/close/crash lines) | route (state on|off: hold every request until answered) | continue | fulfill | abort | fetch (perform a held request, keep it held) | body (a kept response body, base64) | dialog (action accept|dismiss, text for a prompt; unanswered dialogs dismiss after 10 s).", obj(&[
-            ("op", str_prop("poll | route | continue | fulfill | abort | fetch | body | dialog.", true)),
-            ("id", uint_prop("Request or dialog id from poll. All ops but poll and route.", false)),
-            ("wait_ms", uint_prop("poll: block up to this long (max 30000) for the first event.", false)),
-            ("state", str_prop("route: on | off.", false)),
-            ("action", str_prop("dialog: accept | dismiss.", false)),
-            ("text", str_prop("dialog: the prompt's answer. Default: its default value.", false)),
-            ("url", str_prop("continue/fetch: send to this URL instead.", false)),
-            ("method", str_prop("continue/fetch: use this method.", false)),
-            ("headers", json!({ "type": "array", "items": { "type": "string" }, "description": "continue/fetch/fulfill: \"name: value\" lines; replaces all headers." })),
-            ("body_b64", str_prop("continue/fetch/fulfill: body, base64.", false)),
-            ("status", uint_prop("fulfill: status code (default 200).", false)),
-            ("error", str_prop("abort: error name in the fail line (default failed).", false)),
-        ])),
-        tool("vs_wheel", "Move to (x, y) and turn the wheel by (dx, dy) CSS px: a trusted wheel event (positive dy scrolls down).", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("x", num_prop("Pointer X in CSS pixels.", true)),
-            ("y", num_prop("Pointer Y in CSS pixels.", true)),
-            ("dx", num_prop("Horizontal delta in CSS pixels.", true)),
-            ("dy", num_prop("Vertical delta in CSS pixels.", true)),
-            ("mode", str_prop("Input mode: human | careful | robotic. Default: human.", false)),
-        ])),
-        tool("vs_drag", "Press at (x1, y1), drag along a humanized path to (x2, y2), release.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("x1", num_prop("Drag start X.", true)),
-            ("y1", num_prop("Drag start Y.", true)),
-            ("x2", num_prop("Drag end X.", true)),
-            ("y2", num_prop("Drag end Y.", true)),
-            ("token", str_prop("State token from the most recent read.", true)),
-            ("mode", str_prop("Input mode: human | careful | robotic. Default: human.", false)),
-        ])),
-        tool("vs_find", "Search across all open pages in the session.", obj(&[
-            ("query", str_prop("Substring or pattern.", true)),
-        ])),
-        tool("vs_wait", "Wait for a condition on a page (stable | text | ref-appears | ref-gone | net-idle | token-change).", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("cond", str_prop("Condition name.", true)),
-            ("value", str_prop("Optional argument (text substring, ref number).", false)),
-            ("timeout", uint_prop("Max wait in milliseconds (default 5000).", false)),
-        ])),
-        tool("vs_extract", "Extract structured data using a known schema (list, table; form/jsonld/webmcp not yet implemented in the stub).", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("schema", str_prop("Schema name.", true)),
-            ("token", str_prop("State token from the most recent read.", true)),
-        ])),
-        tool("vs_mark", "Persist a ref as a named anchor in the session.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("ref", uint_prop("Ref number.", true)),
-            ("name", str_prop("Anchor name (unique per session).", true)),
-            ("token", str_prop("State token from the most recent read.", true)),
-        ])),
-        tool("vs_annotate", "Attach a (key, value) annotation to a target. Target is one of \"ref:N\", \"mark:NAME\", or \"page\".", obj(&[
-            ("target", str_prop("Annotation target (ref:N | mark:NAME | page).", true)),
-            ("key", str_prop("Key.", true)),
-            ("value", str_prop("Optional value.", false)),
-        ])),
-        tool("vs_status", "Active session + open pages + backend capabilities.", obj(&[])),
-        tool("vs_log", "Slice the audit log.", obj(&[
-            ("page", str_prop("Filter by page id.", false)),
-            ("group", str_prop("Filter by audit group label.", false)),
-            ("since", uint_prop("Filter to actions started at or after this epoch second.", false)),
-            ("limit", uint_prop("Max number of rows.", false)),
-        ])),
-        tool("vs_skill", "Skill bundle management (list, show <name>).", obj(&[
-            ("sub", str_prop("Subcommand: list or show.", false)),
-            ("name", str_prop("Skill name (for show).", false)),
-        ])),
-        tool("vs_capture", "Take a screenshot. Defaults to viewport scope; pass a ref to capture an element, or full_page=true. A viewport shot reports `scale=S`: image px / S = the CSS px vs_click_at takes.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("ref", uint_prop("Optional ref to capture instead of the viewport.", false)),
-            ("full_page", bool_prop("Capture the full document, not just the viewport.", false)),
-        ])),
-        tool("vs_download", "Save a file out of a page to disk; returns the path. With `url`, the page fetches it using its own session cookies (relative URLs resolve against the current document) — this is how you get at a PDF behind a login, or the contents of an iframe (its src shows as an `ifr` node's label in vs_view). Without `url`, drains the newest download the page started on its own (a download link, a viewer's save button, a blob: navigation, an export form answering with an attachment) — headless web views have no download UI, so those are captured rather than saved. `list=true` shows what's captured and waiting. A TIMEOUT leaves the capture in place: call again rather than raising timeout_ms past ~60000.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("url", str_prop("URL to fetch from inside the page. Omit to take a download the page started itself.", false)),
-            ("dest", str_prop("Write here instead of the suggested name. Relative paths resolve under the downloads directory.", false)),
-            ("list", bool_prop("List captured download intents instead of saving one.", false)),
-            ("id", uint_prop("Drain this buffered entry (from list) instead of the newest.", false)),
-            ("timeout_ms", uint_prop("How long to wait for the bytes (default 30000).", false)),
-        ])),
-        tool("vs_viewport", "Set the viewport. Spec is a preset (mobile, desktop, etc.) or WxH.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("spec", str_prop("Preset name or WxH.", true)),
-            ("dpr", uint_prop("Device-pixel ratio (default 2).", false)),
-            ("zoom", num_prop("Page zoom: the page lays out width/zoom CSS px wide. With spec \"keep\" only the zoom changes.", false)),
-        ])),
-        tool("vs_layout", "Compute layout boxes (getBoundingClientRect) for one or more refs.", obj(&[
-            ("page", str_prop("Page id.", true)),
-            ("refs", json!({
-                "type": "array",
-                "items": { "type": "integer", "minimum": 1 },
-                "minItems": 1,
-                "description": "Ref numbers."
-            })),
-        ])),
-        tool("vs_auth", "Persist or restore per-origin auth (cookies + storage). Sub: save | load | list | clear | import | webauthn. `import` (rest: name, path-to-json) brings a session captured elsewhere — the passkey fallback: a human logs in with a passkey in a real browser, exports cookies + storage as a v2 auth-blob JSON, and imports it so `load` injects it into a headless page. `webauthn` (rest: page) installs a virtual WebAuthn authenticator (pure-JS ES256, no CDP) so passkey registration and login work headlessly.", obj(&[
-            ("sub", str_prop("save | load | list | clear.", true)),
-            ("rest", json!({
-                "type": "array",
-                "items": { "type": "string" },
-                "description": "Remaining positional args (e.g. PAGE NAME for save/load).",
-                "default": []
-            })),
+        tool("vs_status", "Sessions and pages. op log: audit log (page, group, since, limit). op skill: skills (name to show one).", obj(&[
+            ("op", str_prop("status | log | skill.", false)),
+            ("page", str_prop("", false)),
+            ("group", str_prop("", false)),
+            ("since", uint_prop("", false)),
+            ("limit", uint_prop("", false)),
+            ("name", str_prop("", false)),
         ])),
     ]
 }
@@ -314,18 +249,22 @@ fn obj(props: &[(&str, Value)]) -> Value {
             required.push(Value::String((*name).into()));
         }
     }
-    json!({
-        "type": "object",
-        "properties": properties,
-        "required": required,
-        "additionalProperties": false,
-    })
+    // No `additionalProperties: false` and no empty `required`: both
+    // are bytes on every request, and the builder ignores unknown keys.
+    let mut o = json!({ "type": "object", "properties": properties });
+    if !required.is_empty() {
+        o["required"] = Value::Array(required);
+    }
+    o
 }
 
 /// A property schema with its description, marked for [`obj`] to hoist
-/// into the parent's `required` list when `required`.
+/// into the parent's `required` list when `required`. An empty
+/// description is left out: the property name says it.
 fn prop(mut v: Value, desc: &str, required: bool) -> Value {
-    v["description"] = desc.into();
+    if !desc.is_empty() {
+        v["description"] = desc.into();
+    }
     if required {
         v["required"] = Value::Bool(true);
     }
@@ -337,7 +276,7 @@ fn str_prop(desc: &str, required: bool) -> Value {
 }
 
 fn uint_prop(desc: &str, required: bool) -> Value {
-    prop(json!({ "type": "integer", "minimum": 0 }), desc, required)
+    prop(json!({ "type": "integer" }), desc, required)
 }
 
 fn num_prop(desc: &str, required: bool) -> Value {
