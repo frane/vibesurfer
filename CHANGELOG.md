@@ -6,6 +6,16 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-02
+
+### Added
+- `vs_capture` adds a `viewport WxH scale=S` row after the path. Divide image pixels by `S` to get the CSS pixels `vs_click_at` and the other coordinate primitives take; the ratio is measured, and it is not always the screen's backing scale. Cell `cell_capture_reports_css_scale`.
+
+### Fixed
+- macOS 27: clicking or typing into a text field put the page's window on screen. AppKit's Writing Tools affordance attached a child window to the page window, and adding a child orders the whole group in through paths that skipped vibesurfer's ordering overrides. Writing Tools is now off for pages, the page window takes no child windows, and it is transparent and lets clicks through in case anything else orders it in. Captures and input never used the on-screen window.
+- `vs_read` returned the same 200-character cut as the tree. It now returns the whole text of any label the tree cut, up to 100,000 characters, with a marker past that. Cell `cell_read_returns_text_the_tree_cut`.
+- `vs_status` kept the URL of the document a page had before a click or a script navigated it. It now reads each live page's URL. Cell `cell_status_url_follows_in_page_navigation`.
+
 ## [0.3.1] - 2026-12-02
 
 ### Fixed

@@ -1,6 +1,6 @@
 ---
 name: vibesurfer
-version: 0.3.1
+version: 0.3.2
 binary: vs
 description: Agent-native headless browser. A CLI and an MCP server over one local-socket wire protocol. Real WKWebView (macOS), WebKitGTK 6 (Linux), or WebView2 (Windows) — all three engines verified per-commit by a real-browser integration suite. Optimistic concurrency via state tokens; tree-delta wire format; durable session/page/auth state in SQLite.
 ---
@@ -158,7 +158,7 @@ vs cap <PAGE>                     # verify
 
 `ca` / `mt` / `ha` / `dr` / `type` dispatch native OS events, so the page sees `isTrusted=true`. A synthetic `el.click()` does not work here — canvas apps track real pointer streams and trust-gated widgets reject anything else.
 
-- Keep the viewport fixed between `cap` and `ca`; screenshot coords are CSS px of the current viewport. `vp` re-baselines, so do it first.
+- Keep the viewport fixed between `cap` and `ca`; `ca` takes CSS px of the current viewport. `cap` prints `viewport WxH scale=S`: divide image px by S, not by an assumed 2. `vp` re-baselines, so do it first.
 - Verify with `cap`, not `v` — acting on canvas often leaves the tree unchanged, so "no change" tells you nothing.
 - Use `dr` for sliders, panning and reordering: it presses, moves along a path, releases. Endpoints alone don't drive pointer-tracking widgets.
 - `ha` first for tooltips, map labels and flyouts — they don't exist until hovered.
