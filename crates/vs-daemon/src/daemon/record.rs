@@ -248,6 +248,26 @@ fn record_inline(
         }
     }
 
+    // A short recording on a busy machine can stop before one capture got
+    // through (the main thread was taken the whole time): try a few more
+    // before giving up, so the video holds at least the page as it is.
+    for _ in 0..10 {
+        if !caps.is_empty() {
+            break;
+        }
+        if let Ok(png) = daemon.live_frame(page, max_width) {
+            let (cx, cy) = if have_cursor { last_cursor } else { (0.0, 0.0) };
+            caps.push(Cap {
+                t_ms: start.elapsed().as_millis(),
+                png,
+                cx,
+                cy,
+                click: 0.0,
+            });
+        } else {
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
     if caps.is_empty() {
         return Err("no frames captured".into());
     }
