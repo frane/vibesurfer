@@ -6,6 +6,8 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-02
+
 ### Added
 - `vs session-open --lean` (MCP `vs_session` `lean`): the session's pages load no images, fonts or media, blocked inside the engine on all three platforms (a WebKit content rule list on macOS, a WebKitGTK content filter on Linux, WebView2 resource filters on Windows). For reading pages: on sharp-search's 61-page bot benchmark, 5 pages at a time, peak memory fell from 4.5 GB to 3.4 GB and the median fetch from 6.3 s to 4.9 s, with the same 47 pages passing. Screenshots show the gaps. Cell `cell_lean_session_blocks_images`.
 
