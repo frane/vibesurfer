@@ -95,10 +95,18 @@ function clickPoint(e, a) {
   }
   // Remembered so a click whose press and release landed on
   // different elements (the page re-rendered in between, and no click
-  // event fired) can be sent again.
+  // event fired), or that never arrived, can be sent again. Over a
+  // frame, a plugin or a disabled control the window sees no mouse
+  // events at all: that is not a lost click.
+  clickSeen.down = false;
   clickSeen.up = false;
   clickSeen.click = false;
+  const at = d.elementFromPoint(cx, cy);
+  clickSeen.opaque = !at || /^(IFRAME|FRAME|EMBED|OBJECT)$/.test(at.nodeName) || isDisabled(e);
   if (!d.__tsClickWatch && d.defaultView) {
+    d.defaultView.addEventListener('mousedown', (ev) => {
+      if (ev.isTrusted) clickSeen.down = true;
+    }, true);
     d.defaultView.addEventListener('mouseup', (ev) => {
       if (ev.isTrusted) clickSeen.up = true;
     }, true);
@@ -157,8 +165,8 @@ function settle(f, shape) {
 }
 
 let focusMoved = true;
-/** Trusted mouseup and click events since the last clickPoint. */
-const clickSeen = { up: true, click: true };
+/** Trusted mousedown, mouseup and click events since the last clickPoint, and whether the window can see them at all. */
+const clickSeen = { down: true, up: true, click: true, opaque: false };
 
 /**
  * After a native click: a press on content moves focus to its nearest
@@ -242,7 +250,7 @@ const ONE = {
   eval: (e, a) => a.fnc(e, SER.des(a.arg)),
   clickPoint: (e, a) => clickPoint(e, a),
   settleFocus: (e) => settleFocus(e),
-  clickSeen: () => ({ up: clickSeen.up, click: clickSeen.click }),
+  clickSeen: () => ({ ...clickSeen }),
   synthClick: (e, a) => {
     if (typeof e.scrollIntoViewIfNeeded === 'function') e.scrollIntoViewIfNeeded(true);
     synthClick(e, a);

@@ -13,7 +13,7 @@ use super::Daemon;
 use crate::error::{DaemonError, Result};
 use crate::locate::{
     call_script, classify, click_seen, direct_script, offset_point, point_of, retry_delay,
-    take_delay, take_script, ClickSpec, FrameHop, LocateRequest, Step,
+    take_delay, take_script, ClickSeen, ClickSpec, FrameHop, LocateRequest, Step,
 };
 use crate::page_state::ViewForm;
 use vs_protocol::StateToken;
@@ -160,29 +160,33 @@ impl Daemon {
         Ok((reply, view))
     }
 
-    /// Whether the last native click's release reached the page without
-    /// a click event. The page can answer before the mouse events
-    /// arrive (WebKit sends each once the last is acknowledged), so wait
-    /// for the release first, up to half a second.
+    /// Whether the last native click was lost: its release reached the
+    /// page without a click event, or never reached it. The page can
+    /// answer before the mouse events arrive (WebKit sends each once the
+    /// last is acknowledged), so wait for the release first, up to two
+    /// seconds; a busy machine (a CI runner) can drop native input
+    /// outright, and a click that never arrives is clicked again.
     fn click_lost(
         &self,
         handle: PageHandle,
         frame: Option<&str>,
         req: &LocateRequest,
     ) -> Result<bool> {
-        let until = Instant::now() + Duration::from_millis(500);
+        let until = Instant::now() + Duration::from_secs(2);
         loop {
             let Ok(r) = self.locate_once(handle, frame, &req.with_op("clickSeen"), None, until)
             else {
                 return Ok(false);
             };
-            match click_seen(&r) {
-                None | Some((_, true)) => return Ok(false),
-                Some((true, false)) => return Ok(true),
-                Some((false, false)) => {}
+            let seen = click_seen(&r);
+            match seen {
+                None | Some(ClickSeen::Clicked) => return Ok(false),
+                Some(ClickSeen::ReleasedOnly) => return Ok(true),
+                Some(ClickSeen::InFlight | ClickSeen::Nothing) => {}
             }
             if Instant::now() >= until {
-                return Ok(false);
+                // Nothing of it arrived where the window could have seen it.
+                return Ok(seen == Some(ClickSeen::Nothing));
             }
             std::thread::sleep(Duration::from_millis(10));
         }

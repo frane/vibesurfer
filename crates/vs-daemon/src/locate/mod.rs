@@ -159,11 +159,32 @@ pub(crate) fn point_of(reply: &Value) -> Option<(f64, f64)> {
     Some((p.get("x")?.as_f64()?, p.get("y")?.as_f64()?))
 }
 
-/// What a `clickSeen` reply says about the last native click: its
-/// release reached the page (`up`) and a click event fired (`click`).
-pub(crate) fn click_seen(reply: &Value) -> Option<(bool, bool)> {
+/// What a `clickSeen` reply says about the last native click.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ClickSeen {
+    /// A click event fired.
+    Clicked,
+    /// The release reached the page without a click event.
+    ReleasedOnly,
+    /// The press arrived, or the window cannot see the click (a frame,
+    /// plugin or disabled control under the point): wait for it.
+    InFlight,
+    /// Nothing of it has reached the page yet.
+    Nothing,
+}
+
+pub(crate) fn click_seen(reply: &Value) -> Option<ClickSeen> {
     let s = reply.get("v")?.get("v")?;
-    Some((s.get("up")?.as_bool()?, s.get("click")?.as_bool()?))
+    let flag = |k: &str| s.get(k).and_then(Value::as_bool);
+    Some(if flag("click")? {
+        ClickSeen::Clicked
+    } else if flag("up")? {
+        ClickSeen::ReleasedOnly
+    } else if flag("down").unwrap_or(true) || flag("opaque").unwrap_or(false) {
+        ClickSeen::InFlight
+    } else {
+        ClickSeen::Nothing
+    })
 }
 
 impl LocateRequest {
@@ -438,5 +459,29 @@ mod tests {
         assert_eq!(retry_delay(99), Duration::from_millis(250));
         assert_eq!(take_delay(0), Duration::from_millis(2));
         assert_eq!(take_delay(30), Duration::from_millis(25));
+    }
+
+    #[test]
+    fn click_seen_tells_a_lost_click_from_one_in_flight() {
+        let seen = |v: Value| click_seen(&serde_json::json!({ "v": { "v": v } }));
+        let all = |d, u, c, o| serde_json::json!({ "down": d, "up": u, "click": c, "opaque": o });
+        assert_eq!(seen(all(true, true, true, false)), Some(ClickSeen::Clicked));
+        assert_eq!(
+            seen(all(true, true, false, false)),
+            Some(ClickSeen::ReleasedOnly)
+        );
+        assert_eq!(
+            seen(all(true, false, false, false)),
+            Some(ClickSeen::InFlight)
+        );
+        // Over a frame the window sees nothing: not lost.
+        assert_eq!(
+            seen(all(false, false, false, true)),
+            Some(ClickSeen::InFlight)
+        );
+        assert_eq!(
+            seen(all(false, false, false, false)),
+            Some(ClickSeen::Nothing)
+        );
     }
 }

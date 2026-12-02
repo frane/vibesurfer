@@ -62,13 +62,13 @@ var __tseEngine = (() => {
   };
   var __toCommonJS = (mod) => __copyProps(__defProp({}, "__esModule", { value: true }), mod);
 
-  // engine/src/index.ts
+  // src/index.ts
   var index_exports = {};
   __export(index_exports, {
     api: () => api
   });
 
-  // engine/src/realm.ts
+  // src/realm.ts
   var isNative = (f) => typeof f === "function" && /\[native code\]/.test(Function.prototype.toString.call(f));
   var cleanRealm = null;
   var pristine = (name) => {
@@ -87,7 +87,7 @@ var __tseEngine = (() => {
   var WeakMap = pristine("WeakMap");
   var WeakRef = pristine("WeakRef");
 
-  // engine/src/basics.ts
+  // src/basics.ts
   var N = (s) => String(s == null ? "" : s).replace(/[\u200b\u00ad]/g, "").trim().replace(/\s+/g, " ");
   var retarget = (e) => e.nodeName === "LABEL" && e.control ? e.control : e;
   function parentOf(e) {
@@ -136,7 +136,7 @@ var __tseEngine = (() => {
   }
   var tag = (e) => e.nodeName.toLowerCase();
 
-  // engine/src/text.ts
+  // src/text.ts
   var SKIP_TEXT = { SCRIPT: 1, NOSCRIPT: 1, STYLE: 1, TEMPLATE: 1, HEAD: 1 };
   var textCache = new Map();
   var resetTextCache = () => {
@@ -194,7 +194,7 @@ var __tseEngine = (() => {
     });
   }
 
-  // engine/src/visibility.ts
+  // src/visibility.ts
   function isVisible(e) {
     if (!e.isConnected) return false;
     const st = styleOf(e);
@@ -246,7 +246,7 @@ var __tseEngine = (() => {
     return { x, y, width: r.width, height: r.height };
   }
 
-  // engine/src/roles.ts
+  // src/roles.ts
   var attr = (e, n) => e.getAttribute ? e.getAttribute(n) : null;
   function landmarkScoped(e) {
     for (let a = parentOf(e); a; a = parentOf(a)) {
@@ -643,7 +643,7 @@ var __tseEngine = (() => {
     });
   }
 
-  // engine/src/css.ts
+  // src/css.ts
   var CUSTOM_PSEUDO = /^(has-text|text|text-is|text-matches|visible|scope|is|where|not|has)$/;
   var LIST_PSEUDO = /^(is|where|not|has)$/;
   function splitList(s) {
@@ -911,7 +911,7 @@ var __tseEngine = (() => {
     return out;
   }
 
-  // engine/src/descriptions.ts
+  // src/descriptions.ts
   var VOID = new Set2(["AREA", "BASE", "BR", "COL", "COMMAND", "EMBED", "HR", "IMG", "INPUT", "KEYGEN", "LINK", "MENUITEM", "META", "PARAM", "SOURCE", "TRACK", "WBR"]);
   var BOOL_ATTR = new Set2(["checked", "selected", "disabled", "readonly", "multiple"]);
   var trim = (s, n) => s.length > n ? s.slice(0, n - 1) + "…" : s;
@@ -943,7 +943,7 @@ var __tseEngine = (() => {
     return `locator(${qs(tag(e))})`;
   }
 
-  // engine/src/handles.ts
+  // src/handles.ts
   var HANDLES = new Map();
   var handleSeq = 0;
   var adopt = (v) => {
@@ -954,7 +954,7 @@ var __tseEngine = (() => {
   SER.H.get = (id) => HANDLES.get(id);
   var isEl = (v) => !!v && typeof v === "object" && (v.nodeType === 1 || v.nodeType === 9 || v.nodeType === 11);
 
-  // engine/src/resolution.ts
+  // src/resolution.ts
   function query(root, q) {
     switch (q.k) {
       case "css":
@@ -1066,7 +1066,7 @@ var __tseEngine = (() => {
     return cur;
   }
 
-  // engine/src/input.ts
+  // src/input.ts
   var KEYS = {
     Enter: { code: "Enter", keyCode: 13, text: "\r" },
     Tab: { code: "Tab", keyCode: 9 },
@@ -1456,7 +1456,7 @@ var __tseEngine = (() => {
     return { values: chosen.map((o) => o.value) };
   }
 
-  // engine/src/expect.ts
+  // src/expect.ts
   function textMatch(actual, want, o) {
     if (want.re) {
       let flags = want.re[1];
@@ -1544,7 +1544,7 @@ var __tseEngine = (() => {
     return v && typeof v.then === "function" ? v.then(judge) : judge(v);
   }
 
-  // engine/src/ops.ts
+  // src/ops.ts
   function inputValue(e) {
     if (/^(input|textarea|select)$/.test(tag(e))) return e.value;
     throw new Error("Error: Node is not an <input>, <textarea> or <select> element");
@@ -1615,9 +1615,15 @@ var __tseEngine = (() => {
       d.addEventListener("focusout", mark, true);
       Object.defineProperty(d, "__tsFocusWatch", { value: true });
     }
+    clickSeen.down = false;
     clickSeen.up = false;
     clickSeen.click = false;
+    const at = d.elementFromPoint(cx, cy);
+    clickSeen.opaque = !at || /^(IFRAME|FRAME|EMBED|OBJECT)$/.test(at.nodeName) || isDisabled(e);
     if (!d.__tsClickWatch && d.defaultView) {
+      d.defaultView.addEventListener("mousedown", (ev) => {
+        if (ev.isTrusted) clickSeen.down = true;
+      }, true);
       d.defaultView.addEventListener("mouseup", (ev) => {
         if (ev.isTrusted) clickSeen.up = true;
       }, true);
@@ -1662,7 +1668,7 @@ var __tseEngine = (() => {
     return { ...shape(v), ...here() };
   }
   var focusMoved = true;
-  var clickSeen = { up: true, click: true };
+  var clickSeen = { down: true, up: true, click: true, opaque: false };
   function settleFocus(e) {
     const act = deepActive(e.ownerDocument);
     if (focusMoved || !act || act === e.ownerDocument.body) return true;
@@ -1738,7 +1744,7 @@ var __tseEngine = (() => {
     eval: (e, a) => a.fnc(e, SER.des(a.arg)),
     clickPoint: (e, a) => clickPoint(e, a),
     settleFocus: (e) => settleFocus(e),
-    clickSeen: () => ({ up: clickSeen.up, click: clickSeen.click }),
+    clickSeen: () => ({ ...clickSeen }),
     synthClick: (e, a) => {
       if (typeof e.scrollIntoViewIfNeeded === "function") e.scrollIntoViewIfNeeded(true);
       synthClick(e, a);
