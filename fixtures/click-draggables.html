@@ -1,0 +1,29 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Click draggables</title>
+<style>
+  body { margin: 0; }
+  #lnk { position: absolute; left: 40px; top: 40px; width: 160px; height: 40px; display: block; font-size: 24px; }
+  #drg { position: absolute; left: 40px; top: 140px; width: 160px; height: 60px; background: #c33; }
+  #img { position: absolute; left: 40px; top: 240px; width: 80px; height: 80px; }
+</style>
+</head>
+<body>
+<a id="lnk" href="#clicked">Link</a>
+<div id="drg" draggable="true">drag or click</div>
+<p id="round" style="position:absolute;left:300px;top:300px">round</p>
+<img id="img" alt="pic" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='80' height='80'%3E%3Crect width='80' height='80' fill='%2333c'/%3E%3C/svg%3E">
+<script>
+  // window.__ev: what reached the page, `type:target`.
+  window.__ev = [];
+  ['click', 'dragstart', 'drop', 'dragend'].forEach(function (t) {
+    document.addEventListener(t, function (e) {
+      window.__ev.push(t + ':' + (e.target.id || e.target.nodeName));
+    });
+  });
+  document.getElementById('lnk').addEventListener('click', function (e) {
+    e.preventDefault();
+  });
+</script>
+</body>
+</html>

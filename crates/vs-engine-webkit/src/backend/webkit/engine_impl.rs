@@ -53,6 +53,8 @@ impl Engine for WkBackend {
         let ucc = unsafe { config.userContentController() };
         // Native-input shim, in every frame (see INPUT_SHIM_JS).
         add_document_start_script(mtm, &ucc, INPUT_SHIM_JS);
+        // AppKit reports our pointer, not the hardware one (see hook_pointer).
+        input::hook_pointer();
         // Inject the rAF-flush shim at document-start so `act` can drive
         // pending requestAnimationFrame callbacks even though a headless
         // macOS page has its frame clock paused (see RAF_SHIM_JS).

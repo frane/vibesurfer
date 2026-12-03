@@ -165,6 +165,94 @@ fn cell_mouse_down_holds_until_mouse_up() {
     }
 }
 
+/// Busy threads on every core until dropped: input under load.
+struct Load(std::sync::Arc<std::sync::atomic::AtomicBool>, Vec<std::thread::JoinHandle<()>>);
+
+impl Load {
+    fn start() -> Self {
+        let stop = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let n = std::thread::available_parallelism().map_or(4, std::num::NonZeroUsize::get);
+        let threads = (0..n)
+            .map(|_| {
+                let stop = stop.clone();
+                std::thread::spawn(move || {
+                    let mut x = 0_u64;
+                    while !stop.load(std::sync::atomic::Ordering::Relaxed) {
+                        x = std::hint::black_box(x.wrapping_mul(31).wrapping_add(7));
+                    }
+                })
+            })
+            .collect();
+        Self(stop, threads)
+    }
+}
+
+impl Drop for Load {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
+        for t in self.1.drain(..) {
+            let _ = t.join();
+        }
+    }
+}
+
+// A click on a link, an image or a draggable element is a click, never
+// a drag, also under load and with the button held a while: the pointer
+// does not move between press and release. On macOS a move WebKit made
+// up itself while the button was down (from the real cursor, far away)
+// started a drag of the link, the input shim took it over, and the
+// click never came; `vs act click` on a link then left the page where
+// it was. A deliberate drag of the same element still drags.
+#[test]
+fn cell_click_on_draggables_stays_a_click() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let (_s, page, _t) = open_fixture(&ctx, "/click-draggables.html");
+        let load = Load::start();
+        let token = |ctx: &TestContext| {
+            let r = ctx.vs(&["view", &page, "--full"]);
+            format!("--token={}", token_of(&r))
+        };
+        let r = ctx.vs(&["view", &page, "--full"]);
+        let link = crate::helpers::ref_for(&crate::support::body_rest(&r), "lnk", "Link");
+        for round in 0..3 {
+            // A new text each round: a new token, so the act is not a
+            // repeat the daemon answers from its cache.
+            let _ = eval_js(
+                &ctx,
+                &page,
+                &format!("(window.__ev = [], document.getElementById('round').textContent = 'round {round}', 'ok')"),
+            );
+            let t = token(&ctx);
+            assert_ok("act click",&ctx.vs(&["act", &page, &link.to_string(), "click", &t]));
+            assert_ok("click-at drg", &ctx.vs(&["click-at", &page, "120", "170", &t]));
+            assert_ok("click-at img", &ctx.vs(&["click-at", &page, "80", "280", &t]));
+            for (x, y) in [("120", "60"), ("120", "170")] {
+                assert_ok("down", &ctx.vs(&["mouse-down", &page, x, y, &t, "-M", "robotic"]));
+                settle(300);
+                assert_ok("up", &ctx.vs(&["mouse-up", &page, x, y, &t, "-M", "robotic"]));
+            }
+            settle(100);
+            let ev = events(&ctx, &page);
+            let all = ev.join(" ");
+            assert_eq!(count(&ev, "dragstart"), 0, "round {round}: a click started a drag: {all}");
+            assert_eq!(count(&ev, "click:lnk"), 2, "round {round}: link clicks: {all}");
+            assert_eq!(count(&ev, "click:drg"), 2, "round {round}: draggable clicks: {all}");
+            assert_eq!(count(&ev, "click:img"), 1, "round {round}: image click: {all}");
+        }
+        drop(load);
+        let _ = eval_js(&ctx, &page, "(window.__ev = [], 'ok')");
+        let t = token(&ctx);
+        assert_ok(
+            "drag",
+            &ctx.vs(&["drag", &page, "120", "170", "400", "170", &t, "-M", "robotic"]),
+        );
+        let ev = events(&ctx, &page);
+        assert_eq!(count(&ev, "dragstart:drg"), 1, "a drag still drags: {ev:?}");
+        assert_eq!(count(&ev, "click"), 0, "a drag is no click: {ev:?}");
+    }
+}
+
 // A click on the label of a file input must not cancel the label's
 // activation: page listeners see the click reach the input, and the
 // file chooser is reported. The chooser shim used to preventDefault

@@ -36,6 +36,7 @@
 use std::time::Duration;
 
 use objc2::rc::Retained;
+use objc2::runtime::AnyObject;
 use objc2::{msg_send, MainThreadMarker};
 use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
 use objc2_foundation::NSPoint;
@@ -128,7 +129,7 @@ pub(super) fn click_at_rect(
     let make_event = |ty: NSEventType, p: vs_humanize::Point| -> EngineResult<Retained<NSEvent>> {
         // Cocoa is bottom-left origin; flip against view height.
         let loc = NSPoint::new(p.x, webview_height - p.y);
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        mouse_event(
             ty,
             loc,
             NSEventModifierFlags::empty(),
@@ -252,28 +253,95 @@ extern "C-unwind" fn pressed_mouse_buttons(
     PRESSED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Record that `button` is pressed or released.
+/// Where our pointer is, in window coordinates (bottom-left origin), as
+/// the bits of two `f64`s. Off every view until the first input.
+static POINTER: [std::sync::atomic::AtomicU64; 2] = [
+    std::sync::atomic::AtomicU64::new((-1.0_f64).to_bits()),
+    std::sync::atomic::AtomicU64::new((-1.0_f64).to_bits()),
+];
+
+fn pointer() -> NSPoint {
+    use std::sync::atomic::Ordering::Relaxed;
+    NSPoint::new(
+        f64::from_bits(POINTER[0].load(Relaxed)),
+        f64::from_bits(POINTER[1].load(Relaxed)),
+    )
+}
+
+extern "C-unwind" fn mouse_location(_this: *const AnyObject, _sel: objc2::runtime::Sel) -> NSPoint {
+    pointer()
+}
+
+/// Answer the class or instance method `sel` of `cls` with `imp`.
+unsafe fn replace(cls: &objc2::runtime::AnyClass, sel: objc2::runtime::Sel, imp: objc2::runtime::Imp, types: &std::ffi::CStr) {
+    objc2::ffi::class_replaceMethod(std::ptr::from_ref(cls).cast_mut(), sel, imp, types.as_ptr());
+}
+
+/// Make AppKit report our pointer, not the hardware one, to the daemon.
 ///
 /// WebKit fills a mouse event's `buttons` from `+[NSEvent
 /// pressedMouseButtons]`, the hardware state, so every synthesized move
 /// with a button held read `buttons == 0` and pages that check it
-/// (drawing, sliders) saw no drag. The class method answers from our
-/// own state instead; nothing else in the daemon reads real buttons.
-fn set_pressed(button: MouseButton, down: bool) {
+/// (drawing, sliders) saw no drag. And the moves WebKit makes up itself
+/// (after a scroll or layout, to update hover) take the hardware cursor's
+/// place (`+[NSEvent mouseLocation]`, `-[NSWindow
+/// mouseLocationOutsideOfEventStream]`): one made between our press and
+/// release jumped the pointer to wherever the user's cursor was, a drag
+/// for WebKit, and a click on a link became a drag. All three answer
+/// from our own state; nothing else in the daemon reads the real mouse.
+pub(super) fn hook_pointer() {
     static HOOK: std::sync::Once = std::sync::Once::new();
     HOOK.call_once(|| unsafe {
-        let meta = objc2::runtime::AnyClass::metaclass(objc2::class!(NSEvent));
-        let imp: objc2::runtime::Imp = std::mem::transmute(
-            pressed_mouse_buttons
-                as extern "C-unwind" fn(*const objc2::runtime::AnyClass, objc2::runtime::Sel) -> usize,
+        type Sel = objc2::runtime::Sel;
+        let event = objc2::class!(NSEvent).metaclass();
+        let buttons: objc2::runtime::Imp = std::mem::transmute(
+            pressed_mouse_buttons as extern "C-unwind" fn(*const objc2::runtime::AnyClass, Sel) -> usize,
         );
-        objc2::ffi::class_replaceMethod(
-            std::ptr::from_ref(meta).cast_mut(),
-            objc2::sel!(pressedMouseButtons),
-            imp,
-            c"Q@:".as_ptr(),
+        replace(event, objc2::sel!(pressedMouseButtons), buttons, c"Q@:");
+        let location: objc2::runtime::Imp = std::mem::transmute(
+            mouse_location as extern "C-unwind" fn(*const AnyObject, Sel) -> NSPoint,
+        );
+        replace(event, objc2::sel!(mouseLocation), location, c"{CGPoint=dd}@:");
+        replace(
+            objc2::class!(NSWindow),
+            objc2::sel!(mouseLocationOutsideOfEventStream),
+            location,
+            c"{CGPoint=dd}@:",
         );
     });
+}
+
+/// Record that our pointer is at `loc` (window coordinates; the host
+/// windows sit at the screen origin, so also screen coordinates).
+fn set_pointer(loc: NSPoint) {
+    use std::sync::atomic::Ordering::Relaxed;
+    hook_pointer();
+    POINTER[0].store(loc.x.to_bits(), Relaxed);
+    POINTER[1].store(loc.y.to_bits(), Relaxed);
+}
+
+/// A mouse event at `loc`, which becomes our pointer's place.
+#[allow(clippy::too_many_arguments)]
+fn mouse_event(
+    ty: NSEventType,
+    loc: NSPoint,
+    flags: NSEventModifierFlags,
+    time: f64,
+    window_number: isize,
+    context: Option<&objc2_app_kit::NSGraphicsContext>,
+    number: isize,
+    count: isize,
+    pressure: f32,
+) -> Option<Retained<NSEvent>> {
+    set_pointer(loc);
+    NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        ty, loc, flags, time, window_number, context, number, count, pressure,
+    )
+}
+
+/// Record that `button` is pressed or released (see [`hook_pointer`]).
+fn set_pressed(button: MouseButton, down: bool) {
+    hook_pointer();
     let bit = match button {
         MouseButton::Left => 1,
         MouseButton::Right => 2,
@@ -322,7 +390,7 @@ pub(super) fn move_along_path(
     let window_number = window.windowNumber();
     let make_event = |ty: NSEventType, p: vs_humanize::Point| -> EngineResult<Retained<NSEvent>> {
         let loc = NSPoint::new(p.x, webview_height - p.y);
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        mouse_event(
             ty,
             loc,
             NSEventModifierFlags::empty(),
@@ -393,7 +461,7 @@ pub(super) fn click_at_xy(
     let window_number = window.windowNumber();
     let loc = NSPoint::new(target.x, webview_height - target.y);
     let make = |ty: NSEventType| -> EngineResult<Retained<NSEvent>> {
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        mouse_event(
             ty, loc, NSEventModifierFlags::empty(), 0.0, window_number, None, 0, 1, 1.0,
         ).ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
     };
@@ -440,7 +508,7 @@ pub(super) fn drag_xy(
     let flags = modifier_flags(modifiers);
     let make = |ty: NSEventType, p: vs_humanize::Point| -> EngineResult<Retained<NSEvent>> {
         let loc = NSPoint::new(p.x, webview_height - p.y);
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        mouse_event(
             ty, loc, flags, 0.0, window_number, None, 0, 1, 1.0,
         ).ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
     };
@@ -487,7 +555,7 @@ pub(super) fn press(
     let event = if button == MouseButton::Middle {
         middle_event(down, at, webview_height, 1, flags)?
     } else {
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        mouse_event(
             ty,
             NSPoint::new(at.x, webview_height - at.y),
             flags,
@@ -709,6 +777,7 @@ pub(super) fn wheel(
     let width = web_view.frame().size.width;
     let x = at.x.clamp(0.5, (width - 0.5).max(0.5));
     let y = at.y.clamp(0.5, (webview_height - 0.5).max(0.5));
+    set_pointer(NSPoint::new(x, webview_height - y));
     CGEvent::set_location(
         Some(&ev),
         CGPoint {
@@ -770,7 +839,7 @@ pub(super) fn click_with(
                 flags,
             );
         }
-        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+        mouse_event(
             ty, loc, flags, 0.0, window_number, None, 0, count, 1.0,
         ).ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
     };
@@ -817,6 +886,7 @@ fn middle_event(
         CGMouseButton,
     };
     use objc2_foundation::NSPoint as CGPoint;
+    set_pointer(NSPoint::new(at.x, webview_height - at.y));
     let screen_h = CGDisplayPixelsHigh(CGMainDisplayID()) as f64;
     let ty = if down {
         CGEventType::OtherMouseDown
