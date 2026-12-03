@@ -14,9 +14,9 @@
 class Vibesurfer < Formula
   desc "A browser for LLMs, not humans."
   homepage "https://github.com/frane/vibesurfer"
-  url "https://github.com/frane/vibesurfer/archive/refs/tags/v0.3.3.tar.gz"
+  url "https://github.com/frane/vibesurfer/archive/refs/tags/v0.3.4.tar.gz"
   # Update on each release: `shasum -a 256 <tarball>`.
-  sha256 "e9bf6cca44d8a8e23f4f5686794be84d9f72f3e91ee7c63eb4f66d2dd0c9de8d"
+  sha256 "c4c1ba086b8336288db0bb92eee3bb93e90765f56f1f2b1d069beae5c79ddaee"
   license "Apache-2.0"
   head "https://github.com/frane/vibesurfer.git", branch: "main"
 
