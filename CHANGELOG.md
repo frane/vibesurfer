@@ -6,6 +6,8 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+## [0.3.4] - 2026-12-03
+
 ### Changed
 - New README demo: a real interactive Claude Code session opens Hacker News, clicks into the top story's comments and reports the top comment, next to vibesurfer's recording of the page it drives. `docs/demo/record.sh` records a new take. The README's token claim is now the measured one from `bench/tokens`.
 - The skill's `PAGE=$(vs open URL)` examples take the last line (`| tail -1`): the first is the state token.
