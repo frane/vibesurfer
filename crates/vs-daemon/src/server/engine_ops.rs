@@ -102,6 +102,9 @@ pub(super) fn handle_capture(daemon: &Daemon, req: &Request) -> String {
         None => clip.map(|_| None),
     };
     let viewport_shot = matches!(scope, CaptureScope::Viewport) && clip.is_none();
+    // `--scale` / `--clip` callers are test libraries that set the image
+    // geometry themselves; the row costs them a page round trip per shot.
+    let wants_geometry = scale.is_none();
     let shot = match scale {
         Some(dpr) => daemon.capture_scaled(&session_id, &page_id, scope, dpr, clip),
         None => daemon.capture(&session_id, &page_id, scope),
@@ -109,8 +112,9 @@ pub(super) fn handle_capture(daemon: &Daemon, req: &Request) -> String {
     match shot {
         Ok(CaptureResponse { path, token }) => {
             // The path stays the first row; clients read it there.
-            let geometry = daemon
-                .capture_geometry(&session_id, &page_id, &path, viewport_shot)
+            let geometry = wants_geometry
+                .then(|| daemon.capture_geometry(&session_id, &page_id, &path, viewport_shot))
+                .flatten()
                 .map(|g| format!("{g}\n"))
                 .unwrap_or_default();
             format!(
