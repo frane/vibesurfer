@@ -13,10 +13,10 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/frane/vibesurfer/raw/main/docs/demo-claude.gif" alt="Claude Code using vibesurfer" width="560">
+  <img src="https://github.com/frane/vibesurfer/raw/main/docs/demo.gif" alt="Claude Code using vibesurfer: it opens Hacker News, clicks into the top story's comments and reports the top comment, next to the headless page it drives" width="820">
 </p>
 
-Browsers and their automation protocols were built for people looking at DevTools. An agent pays per token and waits on every response. The Hacker News front page through Playwright is about 2000 tokens before the agent has done anything; through vibesurfer it is about 50.
+Browsers and their automation protocols were built for people looking at DevTools. An agent pays per token and waits on every response. On the same tasks, vibesurfer's results come to about half of Playwright MCP's: a click that changes part of a page answers with what changed, not the whole page again, and its tool definitions are less than half the size ([measured](https://github.com/frane/vibesurfer/blob/main/bench/tokens/README.md)).
 
 vibesurfer is a native browser daemon in Rust on the real system engine: WKWebView on macOS, WebKitGTK on Linux, WebView2 on Windows. No Chromium download.
 

@@ -192,13 +192,13 @@ If you re-issue the *exact* same `vs act` (same ref, same op, same value, same b
 ```sh
 # First time (browser, real human)
 vs session-open
-PAGE=$(vs open https://app.example.com)
+PAGE=$(vs open https://app.example.com | tail -1)   # line 1 is the state token
 # ...log in via the page...
 vs auth save "$PAGE" example-prod    # cookies + local/session storage + IndexedDB
 
 # Tomorrow
 vs session-open
-PAGE=$(vs open https://app.example.com)
+PAGE=$(vs open https://app.example.com | tail -1)
 vs auth load "$PAGE" example-prod    # restores the session
 # you're logged in
 ```
