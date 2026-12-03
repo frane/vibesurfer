@@ -174,15 +174,27 @@ fn on_head(id: u64, generation: u64, status: u16, headers: Vec<(String, String)>
     }
 }
 
-/// `location` resolved against `base`, as an absolute URL.
+/// `location` resolved against `base`, as an absolute URL. A location
+/// without a fragment keeps the request's (Fetch, "HTTP-redirect
+/// fetch"), as the network path does.
 fn resolve(base: &NSURL, location: &str) -> Option<String> {
     let u = NSURL::URLWithString_relativeToURL(&NSString::from_str(location), Some(base))?;
-    u.absoluteURL()
-        .and_then(|a| a.absoluteString())
+    let to = u.absoluteURL()?.absoluteString()?.to_string();
+    let base = base
+        .absoluteString()
         .map(|s| s.to_string())
+        .unwrap_or_default();
+    Some(inherit_fragment(&base, to))
 }
 
-fn http_response(
+fn inherit_fragment(from: &str, to: String) -> String {
+    match from.split_once('#') {
+        Some((_, frag)) if !to.contains('#') => format!("{to}#{frag}"),
+        _ => to,
+    }
+}
+
+pub(super) fn http_response(
     url: &NSURL,
     status: u16,
     headers: &[(String, String)],
@@ -325,5 +337,28 @@ fn redirect_to(id: u64, generation: u64, status: u16, response: &NSHTTPURLRespon
     if r.is_err() {
         // A stopped task; nothing more to do.
         forget(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::inherit_fragment;
+
+    #[test]
+    fn redirect_keeps_the_request_fragment() {
+        let to = |from: &str, to: &str| inherit_fragment(from, to.to_string());
+        assert_eq!(
+            to("http://h/r#frag", "http://h/landed"),
+            "http://h/landed#frag"
+        );
+        assert_eq!(
+            to("http://h/r#frag", "http://h/landed#own"),
+            "http://h/landed#own"
+        );
+        assert_eq!(
+            to("http://h/r#frag", "http://h/landed#"),
+            "http://h/landed#"
+        );
+        assert_eq!(to("http://h/r", "http://h/landed"), "http://h/landed");
     }
 }
