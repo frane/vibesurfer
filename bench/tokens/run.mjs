@@ -9,7 +9,7 @@
 //
 //   node bench/tokens/run.mjs [--vs path/to/vs] [--json out.json]
 
-import { spawn } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
 import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -106,6 +106,16 @@ const token = (text) => (text.match(/@([0-9a-f]{16})/) || [])[1];
 async function runVs(task) {
   const home = mkdtempSync(join(tmpdir(), 'vsbt-'));
   const m = new Mcp(VS, ['mcp'], { HOME: home, VS_CALLER: 'tokens-bench' });
+  try {
+    return await runVsSteps(m, task);
+  } finally {
+    m.stop();
+    // vs mcp started a daemon for this home; stop it with the run.
+    spawnSync(VS, ['serve', '--stop'], { env: { ...process.env, HOME: home }, stdio: 'ignore' });
+  }
+}
+
+async function runVsSteps(m, task) {
   await m.start();
   const steps = [];
   const step = async (label, name, a) => { const r = await m.call(name, a); steps.push({ label, bytes: r.bytes, error: r.error }); return r; };
