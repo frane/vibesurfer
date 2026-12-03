@@ -185,47 +185,120 @@ pub(super) fn install_download_capture(
     Some((session, id))
 }
 
+/// Load `url` in `web_view` and wait for it, as `navigate` does.
+///
+/// A fragment of the current URL scrolls in place: WebKitGTK emits no
+/// `load-changed` for it, only `notify::uri`. Another fragment is loaded
+/// as usual and done at that signal; the URL the page already shows is
+/// assigned from script, since a `load_uri` of it reloads the document
+/// where a browser scrolls.
+pub(super) fn navigate_and_wait(web_view: &WebView, url: &str) -> EngineResult<()> {
+    use crate::backend::common::{assign_location_js, fragment_navigation, FragmentNav};
+    let current = web_view.uri().map(|u| u.to_string()).unwrap_or_default();
+    let fragment = fragment_navigation(&current, url);
+    if fragment == Some(FragmentNav::Current) {
+        let js = assign_location_js(url);
+        return super::host::eval_js_string(web_view, &js, std::time::Duration::from_secs(5))
+            .map(drop);
+    }
+    let watch = LoadWatch::new(web_view);
+    web_view.load_uri(url);
+    if fragment.is_some() && watch.settled_in_place() {
+        return Ok(());
+    }
+    watch.wait("navigate")
+}
+
 /// Wait for the load already started on `web_view` to finish or fail.
 pub(super) fn wait_for_load(web_view: &WebView, primitive: &'static str) -> EngineResult<()> {
-    let slot: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
-    let slot_for_signal = slot.clone();
-    let signal_id = web_view.connect_load_changed(move |_view, event| {
-        // A failed load also ends with `Finished`, after `load-failed`:
-        // keep the failure.
-        let mut s = slot_for_signal.borrow_mut();
-        if event == LoadEvent::Finished && s.is_none() {
-            *s = Some(Ok(()));
-        }
-    });
-    let slot_fail = slot.clone();
-    let fail_id = web_view.connect_load_failed(move |_view, _event, _uri, err| {
-        *slot_fail.borrow_mut() = Some(load_result(err));
-        true
-    });
+    LoadWatch::new(web_view).wait(primitive)
+}
 
-    let slot_check = slot.clone();
-    let budget = crate::backend::common::nav_budget();
-    let ok = run_loop_until(move || slot_check.borrow().is_some(), budget);
+/// `load-changed`, `load-failed` and `notify::uri` of one web view,
+/// connected until dropped.
+struct LoadWatch {
+    web_view: WebView,
+    /// How the load ended.
+    slot: Rc<RefCell<Option<Result<(), String>>>>,
+    /// A load started (`LoadEvent::Started`).
+    started: Rc<std::cell::Cell<bool>>,
+    /// The URI changed, as a same-document navigation does.
+    moved: Rc<std::cell::Cell<bool>>,
+    signals: Vec<glib::SignalHandlerId>,
+}
 
-    web_view.disconnect(signal_id);
-    web_view.disconnect(fail_id);
-
-    if !ok {
-        return Err(EngineError::Timeout {
-            budget,
-            primitive,
-            detail: "",
+impl LoadWatch {
+    fn new(web_view: &WebView) -> Self {
+        let slot: Rc<RefCell<Option<Result<(), String>>>> = Rc::new(RefCell::new(None));
+        let started = Rc::new(std::cell::Cell::new(false));
+        let moved = Rc::new(std::cell::Cell::new(false));
+        let (s, st) = (slot.clone(), started.clone());
+        let changed = web_view.connect_load_changed(move |_view, event| {
+            if event == LoadEvent::Started {
+                st.set(true);
+            }
+            // A failed load also ends with `Finished`, after
+            // `load-failed`: keep the failure.
+            let mut s = s.borrow_mut();
+            if event == LoadEvent::Finished && s.is_none() {
+                *s = Some(Ok(()));
+            }
         });
+        let s = slot.clone();
+        let failed = web_view.connect_load_failed(move |_view, _event, _uri, err| {
+            *s.borrow_mut() = Some(load_result(err));
+            true
+        });
+        let m = moved.clone();
+        let uri = web_view.connect_uri_notify(move |_view| m.set(true));
+        Self {
+            web_view: web_view.clone(),
+            slot,
+            started,
+            moved,
+            signals: vec![changed, failed, uri],
+        }
     }
-    // Taken out of the RefCell before the match, not inside it:
-    // as the function's tail expression the borrow guard would
-    // otherwise outlive `slot` itself.
-    let result = slot.borrow_mut().take();
-    match result {
-        Some(Ok(())) => Ok(()),
-        Some(Err(msg)) => Err(EngineError::Other(format!("navigation failed: {msg}"))),
-        None => Err(EngineError::Other(
-            "navigation completed without a result".into(),
-        )),
+
+    /// After loading another fragment of the current URL: true when the
+    /// page scrolled in place (the URI changed, or no load started
+    /// within `FRAGMENT_GRACE`). False when a real load started.
+    fn settled_in_place(&self) -> bool {
+        let _ = run_loop_until(
+            || self.started.get() || self.moved.get() || self.slot.borrow().is_some(),
+            crate::backend::common::FRAGMENT_GRACE,
+        );
+        !self.started.get() && self.slot.borrow().is_none()
+    }
+
+    fn wait(self, primitive: &'static str) -> EngineResult<()> {
+        let budget = crate::backend::common::nav_budget();
+        let ok = run_loop_until(|| self.slot.borrow().is_some(), budget);
+        if !ok {
+            return Err(EngineError::Timeout {
+                budget,
+                primitive,
+                detail: "",
+            });
+        }
+        // Taken out of the RefCell before the match, not inside it:
+        // as the function's tail expression the borrow guard would
+        // otherwise outlive `slot` itself.
+        let result = self.slot.borrow_mut().take();
+        match result {
+            Some(Ok(())) => Ok(()),
+            Some(Err(msg)) => Err(EngineError::Other(format!("navigation failed: {msg}"))),
+            None => Err(EngineError::Other(
+                "navigation completed without a result".into(),
+            )),
+        }
+    }
+}
+
+impl Drop for LoadWatch {
+    fn drop(&mut self) {
+        for id in self.signals.drain(..) {
+            self.web_view.disconnect(id);
+        }
     }
 }

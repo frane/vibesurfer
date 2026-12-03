@@ -12,7 +12,7 @@ use webview2_com::{CallDevToolsProtocolMethodCompletedHandler, CapturePreviewCom
 use windows::core::w;
 use windows::Win32::Foundation::RECT;
 
-use crate::backend::common::SNAPSHOT_DOM_WALKER_JS as SNAPSHOT_JS;
+use crate::backend::common::{FragmentNav, SNAPSHOT_DOM_WALKER_JS as SNAPSHOT_JS};
 use crate::engine::{
     ActTarget, Action, AuthBlob, CaptureScope, CursorOp, DataStore, Download, DownloadEntry,
     DownloadSource, Engine, EngineCapabilities, EngineError, EngineResult, InputMode, LayoutBox,
@@ -22,7 +22,7 @@ use crate::engine::{
 use super::cookies;
 use super::host::host_view;
 use super::input::{point_at, wv2_drag, wv2_move_along_path, wv2_press_release, wv2_wheel};
-use super::navigation::navigate_and_wait;
+use super::navigation::{navigate_and_wait, navigate_to_fragment};
 use super::script::{add_init_script, call_cdp, cdp_click, cdp_key_events, execute_script};
 use super::wait::{failed, run_async, CALL_BUDGET};
 use super::{ViewOrigin, Webview2Backend};
@@ -58,7 +58,24 @@ impl Engine for Webview2Backend {
         // The document-start scripts survive the navigation, so this
         // only has to navigate and wait.
         let web_view = self.page_mut(page)?.web_view.clone();
-        navigate_and_wait(&web_view, url, "navigate")
+        // A fragment of the current URL scrolls in place, with no load.
+        let mut current = windows::core::PWSTR(std::ptr::null_mut());
+        let current = if unsafe { web_view.Source(&raw mut current) }.is_ok() && !current.is_null()
+        {
+            webview2_com::take_pwstr(current)
+        } else {
+            String::new()
+        };
+        match crate::backend::common::fragment_navigation(&current, url) {
+            // Assigned from script: Chromium may treat an API load of
+            // the URL a page shows as a reload.
+            Some(FragmentNav::Current) => {
+                let js = crate::backend::common::assign_location_js(url);
+                execute_script(&web_view, &js).map(drop)
+            }
+            Some(FragmentNav::Other) => navigate_to_fragment(&web_view, url, "navigate"),
+            None => navigate_and_wait(&web_view, url, "navigate"),
+        }
     }
 
     fn add_init_script(&mut self, page: PageHandle, source: &str) -> EngineResult<()> {

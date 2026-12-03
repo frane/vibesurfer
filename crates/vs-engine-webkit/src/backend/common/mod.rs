@@ -13,6 +13,7 @@
 mod act;
 mod auth;
 mod download;
+mod fragment;
 mod input;
 mod inspect;
 
@@ -25,6 +26,7 @@ pub(crate) use act::ref_click_point;
 pub(crate) use act::{build_html5_drag_js, run_act, run_layout, run_wait};
 pub(crate) use auth::{run_load_storage_only, run_save_storage_only};
 pub(crate) use download::{run_download, run_download_list};
+pub(crate) use fragment::{assign_location_js, fragment_navigation, FragmentNav, FRAGMENT_GRACE};
 #[cfg(not(target_os = "macos"))]
 pub(crate) use input::cursor_seed;
 pub(crate) use input::KeyCadence;

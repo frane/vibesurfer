@@ -10,7 +10,9 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
     COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED,
     COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED,
 };
-use webview2_com::{ContentLoadingEventHandler, NavigationCompletedEventHandler};
+use webview2_com::{
+    ContentLoadingEventHandler, NavigationCompletedEventHandler, SourceChangedEventHandler,
+};
 use windows::core::{Interface, HSTRING, PCWSTR};
 
 use crate::engine::{EngineError, EngineResult};
@@ -145,4 +147,91 @@ fn unwatch_downloads(web_view: &ICoreWebView2, token: Option<i64>) {
     if let (Some(t), Ok(v4)) = (token, web_view.cast::<ICoreWebView2_4>()) {
         let _ = unsafe { v4.remove_DownloadStarting(t) };
     }
+}
+
+/// What a navigation to a fragment reported.
+enum FragmentEvent {
+    /// `SourceChanged` with `IsNewDocument` false: scrolled in place.
+    SameDocument,
+    /// `ContentLoading`: a new document is loading after all.
+    NewDocument,
+    /// `NavigationCompleted`.
+    Completed,
+}
+
+/// Navigate `web_view` to another fragment of its current URL.
+///
+/// Chromium scrolls in place and loads nothing: `SourceChanged` comes
+/// with `IsNewDocument` false and no `ContentLoading`, so the wait in
+/// [`navigate_and_wait`] may get no `NavigationCompleted`. Done at the
+/// first of those signals, or after `FRAGMENT_GRACE` with no new
+/// document. A new document, should one load, is waited for as usual.
+pub(super) fn navigate_to_fragment(
+    web_view: &ICoreWebView2,
+    url: &str,
+    primitive: &'static str,
+) -> EngineResult<()> {
+    use crate::backend::common::FRAGMENT_GRACE;
+
+    let (tx, rx) = mpsc::channel();
+    let source = {
+        let tx = tx.clone();
+        SourceChangedEventHandler::create(Box::new(move |_, args| {
+            let mut new_doc = windows::core::BOOL::default();
+            if let Some(a) = args {
+                let _ = unsafe { a.IsNewDocument(&raw mut new_doc) };
+            }
+            if !new_doc.as_bool() {
+                let _ = tx.send(FragmentEvent::SameDocument);
+            }
+            Ok(())
+        }))
+    };
+    let loading = {
+        let tx = tx.clone();
+        ContentLoadingEventHandler::create(Box::new(move |_, _| {
+            let _ = tx.send(FragmentEvent::NewDocument);
+            Ok(())
+        }))
+    };
+    let completed = NavigationCompletedEventHandler::create(Box::new(move |_, _| {
+        let _ = tx.send(FragmentEvent::Completed);
+        Ok(())
+    }));
+    let (mut st, mut lt, mut ct) = (0i64, 0i64, 0i64);
+    let subscribed = unsafe { web_view.add_SourceChanged(&source, &raw mut st) }
+        .and_then(|()| unsafe { web_view.add_ContentLoading(&loading, &raw mut lt) })
+        .and_then(|()| unsafe { web_view.add_NavigationCompleted(&completed, &raw mut ct) })
+        .map_err(|e| EngineError::Other(format!("subscribe navigation events: {e}")));
+
+    let url = HSTRING::from(url);
+    let waited = subscribed
+        .and_then(|()| {
+            unsafe { web_view.Navigate(PCWSTR(url.as_ptr())) }
+                .map_err(|e| EngineError::Other(format!("Navigate: {e}")))
+        })
+        .and_then(|()| match pump_until(&rx, FRAGMENT_GRACE, primitive, "") {
+            Ok(FragmentEvent::NewDocument) => {
+                let budget = crate::backend::common::nav_budget();
+                loop {
+                    match pump_until(&rx, budget, primitive, "navigation did not finish") {
+                        Ok(FragmentEvent::Completed) | Err(EngineError::Timeout { .. }) => {
+                            break Ok(())
+                        }
+                        Ok(_) => {}
+                        Err(e) => break Err(e),
+                    }
+                }
+            }
+            Ok(_) | Err(EngineError::Timeout { .. }) => Ok(()),
+            Err(e) => Err(e),
+        });
+
+    // A token left at 0 was never subscribed; removing it is a no-op.
+    unsafe {
+        let _ = web_view.remove_SourceChanged(st);
+        let _ = web_view.remove_ContentLoading(lt);
+        let _ = web_view.remove_NavigationCompleted(ct);
+    }
+    waited
 }
