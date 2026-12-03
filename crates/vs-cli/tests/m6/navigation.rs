@@ -73,14 +73,15 @@ fn fragment_gotos(intercept: bool) {
             "intercept={intercept}"
         );
 
-        // The same URL without a fragment reloads.
+        // The same URL without a fragment reloads. A real load, so no
+        // time limit: the cleared marker shows it reloaded.
         eval_js(&ctx, &page, "window.__vsMark = 'kept'; 1");
-        goto_quickly(&ctx, &page, &url);
+        assert_ok("goto reload", &ctx.vs(&["goto", &page, &url]));
         assert_eq!(state(&ctx, &page), "|false|none", "intercept={intercept}");
 
         // And so does the same URL again.
         eval_js(&ctx, &page, "window.__vsMark = 'kept'; 1");
-        goto_quickly(&ctx, &page, &url);
+        assert_ok("goto reload again", &ctx.vs(&["goto", &page, &url]));
         assert_eq!(state(&ctx, &page), "|false|none", "intercept={intercept}");
     }
 }

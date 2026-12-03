@@ -290,4 +290,26 @@
   on('click', function (e) {
     if (swallowClick && e.isTrusted) stop(e);
   });
+
+  // A navigation the last input is about to start. A link's navigation
+  // can begin well after the click returns on a loaded machine, so the
+  // engine reads this to know a load is coming and waits for it. Set
+  // after the page's own handlers (bubble phase, on window), so a
+  // cancelled click or submit does not count.
+  var expect = function () { S.nav = Date.now(); };
+  window.addEventListener('click', function (e) {
+    if (e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey) return;
+    var a = e.target && e.target.closest && e.target.closest('a[href]');
+    if (!a || a.hasAttribute('download')) return;
+    var t = (a.getAttribute('target') || '').toLowerCase();
+    if (t && t !== '_self' && t !== '_top' && t !== '_parent') return;
+    var u;
+    try { u = new URL(a.href, location.href); } catch (err) { return; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:' && u.protocol !== 'file:') return;
+    if (u.hash && u.href.split('#')[0] === location.href.split('#')[0]) return;
+    expect();
+  }, false);
+  window.addEventListener('submit', function (e) {
+    if (!e.defaultPrevented) expect();
+  }, false);
 })();

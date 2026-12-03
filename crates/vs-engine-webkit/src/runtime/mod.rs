@@ -37,6 +37,21 @@ const NAV_GRACE: Duration = Duration::from_millis(150);
 /// goes out with whatever has committed.
 const NAV_SETTLE: Duration = Duration::from_secs(5);
 
+/// How long to wait for a navigation to start after input. The input
+/// shim marks a click on a link or an uncancelled submit (see
+/// `input_shim.js`); then the load is coming, and on a loaded machine
+/// it can start well after [`NAV_GRACE`], so it gets the whole
+/// [`NAV_SETTLE`]. Without the mark, a click that navigates nothing
+/// pays only the short grace.
+fn navigation_grace(e: &mut dyn Engine, page: PageHandle) -> Duration {
+    let js = "(function(){var s=window.__vsInput;var n=s&&s.nav;if(s)s.nav=0;\
+              return !!n&&Date.now()-n<2000})()";
+    match e.eval_js(page, js) {
+        Ok(crate::inspector::EvalResult::Ok { value, .. }) if value == "true" => NAV_SETTLE,
+        _ => NAV_GRACE,
+    }
+}
+
 /// An engine call that returned before its result was ready. Polled on
 /// the engine thread between jobs; returns true once it has replied.
 type Waiter = Box<dyn FnMut(&mut dyn Engine) -> bool>;
@@ -361,7 +376,8 @@ impl EngineRuntime {
             }
             e.act(page, target, action, mode)?;
             if navigates {
-                let _ = e.settle_navigation(page, NAV_GRACE, NAV_SETTLE);
+                let grace = navigation_grace(e, page);
+                let _ = e.settle_navigation(page, grace, NAV_SETTLE);
             }
             e.snapshot(page)
         })
@@ -379,7 +395,8 @@ impl EngineRuntime {
         self.dispatch(move |e| {
             e.arm_navigation_watch(page)?;
             e.cursor_op(page, op, mode)?;
-            let _ = e.settle_navigation(page, NAV_GRACE, NAV_SETTLE);
+            let grace = navigation_grace(e, page);
+            let _ = e.settle_navigation(page, grace, NAV_SETTLE);
             Ok(())
         })
     }
