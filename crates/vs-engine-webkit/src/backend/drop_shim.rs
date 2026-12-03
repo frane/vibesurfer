@@ -21,6 +21,21 @@ const SHIM: &str = include_str!("drop_shim.js");
 pub(crate) const CONSUMED_JS: &str =
     "String(!!(window.__vsDrop && window.__vsDrop.pending === null))";
 
+/// Whether a drop holds only string types the OS drag has no slot for
+/// (`text/url`, `application/x-...`). WebKitGTK and WebView2 start no
+/// drag for data with no type they know, so the native drag then carries
+/// an empty `text/plain`, which the script hides from the page.
+pub(crate) fn needs_carrier(data: &DropData) -> bool {
+    data.files.is_empty()
+        && !data.items.is_empty()
+        && !data.items.iter().any(|(m, _)| {
+            matches!(
+                m.to_ascii_lowercase().as_str(),
+                "text/plain" | "text/html" | "text/uri-list"
+            )
+        })
+}
+
 /// The script to run before the native drop, or `None` when the drop
 /// carries nothing.
 pub(crate) fn install_js(data: &DropData) -> Option<String> {
@@ -35,7 +50,8 @@ pub(crate) fn install_js(data: &DropData) -> Option<String> {
     }
     Some(
         SHIM.replace("__EXTRA__", &serde_json::Value::Object(extra).to_string())
-            .replace("__FILES__", &serde_json::Value::Array(files).to_string()),
+            .replace("__FILES__", &serde_json::Value::Array(files).to_string())
+            .replace("__CARRIER__", if needs_carrier(data) { "true" } else { "false" }),
     )
 }
 
@@ -112,5 +128,25 @@ mod tests {
         assert!(js.contains(r#""application/x-a":"b""#));
         assert!(js.contains(r#""name":"a.txt""#) && js.contains(r#""type":"text/plain""#));
         assert!(!js.contains("__EXTRA__") && !js.contains("__FILES__"));
+        assert!(js.contains("carrier: false"));
+    }
+
+    #[test]
+    fn only_custom_types_ride_on_a_hidden_carrier() {
+        let custom = DropData {
+            files: vec![],
+            items: vec![("text/url".into(), "https://a".into())],
+        };
+        assert!(needs_carrier(&custom));
+        assert!(install_js(&custom).unwrap().contains("carrier: true"));
+        let plain = DropData {
+            files: vec![],
+            items: vec![
+                ("text/url".into(), "https://a".into()),
+                ("Text/Plain".into(), "x".into()),
+            ],
+        };
+        assert!(!needs_carrier(&plain));
+        assert!(!needs_carrier(&DropData::default()));
     }
 }

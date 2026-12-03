@@ -57,6 +57,11 @@ fn offers(data: &DropData) -> Vec<(String, Vec<u8>)> {
             _ => {}
         }
     }
+    if crate::backend::drop_shim::needs_carrier(data) {
+        for ty in ["text/plain;charset=utf-8", "UTF8_STRING", "text/plain"] {
+            out.push((ty.to_string(), Vec::new()));
+        }
+    }
     out
 }
 
