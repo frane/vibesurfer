@@ -458,6 +458,28 @@ pub(super) fn type_text(
     Ok(())
 }
 
+/// Wait until the web view has shown its next layer tree. WebKit
+/// routes a wheel through the UI process's scrolling tree, which is
+/// empty until the page's first layers arrive there: a wheel sent just
+/// after a load was dropped about one time in seven. Bounded, so a
+/// page that never paints still gets its wheel.
+fn wait_for_presentation(web_view: &Retained<WKWebView>) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let done = Rc::new(Cell::new(false));
+    let flag = done.clone();
+    let block = block2::RcBlock::new(move || flag.set(true));
+    let sel = objc2::sel!(_doAfterNextPresentationUpdate:);
+    let responds: bool = unsafe { objc2::msg_send![&**web_view, respondsToSelector: sel] };
+    if !responds {
+        return;
+    }
+    unsafe {
+        let _: () = objc2::msg_send![&**web_view, _doAfterNextPresentationUpdate: &*block];
+    }
+    let _ = run_loop_until(|| done.get(), Duration::from_millis(500));
+}
+
 /// Trusted wheel turn of `(dx, dy)` CSS px at `at` (positive `dy`
 /// scrolls down). A pixel-unit `CGEvent` scroll, wrapped as an
 /// `NSEvent` and handed to the web view as `scrollWheel:`, so the page
@@ -504,6 +526,7 @@ pub(super) fn wheel(
     );
     let ns = NSEvent::eventWithCGEvent(&ev)
         .ok_or_else(|| EngineError::Other("NSEvent eventWithCGEvent: nil".into()))?;
+    wait_for_presentation(web_view);
     web_view.scrollWheel(&ns);
     let _ = run_loop_until(|| false, Duration::from_millis(16));
     Ok(())
