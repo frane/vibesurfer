@@ -38,6 +38,9 @@ pub(super) struct NavState {
     pub started: bool,
     pub committed: bool,
     pub done: Option<Result<(), String>>,
+    /// A same-document navigation (a fragment, `pushState`) happened.
+    /// No load is started or finished for one.
+    pub same_document: bool,
 }
 
 impl NavState {
@@ -151,6 +154,19 @@ define_class!(
             let mut slot = self.ivars().slot.borrow_mut();
             slot.started = true;
             slot.committed = true;
+        }
+
+        /// A same-document navigation (fragment, `pushState`,
+        /// `replaceState`, `popstate`). Private `WKNavigationDelegate`
+        /// method; the last argument is `_WKSameDocumentNavigationType`.
+        #[unsafe(method(_webView:navigation:didSameDocumentNavigation:))]
+        fn did_same_document(
+            &self,
+            _web_view: &WKWebView,
+            _nav: Option<&WKNavigation>,
+            _kind: NSInteger,
+        ) {
+            self.ivars().slot.borrow_mut().same_document = true;
         }
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
@@ -610,6 +626,24 @@ impl NavDelegate {
 /// is the allowance the integration harness already had to grant the
 /// whole open for the same reason.
 const LAUNCH_BUDGET: Duration = Duration::from_secs(45);
+
+/// After loading another fragment of the current URL: true when
+/// the page scrolled in place (WebKit's same-document signal, or no load
+/// started within [`FRAGMENT_GRACE`]). False when a real load started;
+/// the caller then waits for it as for any other.
+///
+/// [`FRAGMENT_GRACE`]: crate::backend::common::FRAGMENT_GRACE
+pub(super) fn settled_in_place(slot: &NavSlot) -> bool {
+    let _ = super::eval::run_loop_until(
+        || {
+            let s = slot.borrow();
+            s.started || s.committed || s.done.is_some() || s.same_document
+        },
+        crate::backend::common::FRAGMENT_GRACE,
+    );
+    let s = slot.borrow();
+    !s.started && !s.committed && s.done.is_none()
+}
 
 /// Wait until `slot` finishes, fails, or the load budget expires.
 ///

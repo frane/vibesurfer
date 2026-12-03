@@ -17,7 +17,7 @@ use crate::engine::{
 };
 
 use super::eval::{eval_js_string, run_loop_until};
-use super::nav_delegate::wait_for_navigation;
+use super::nav_delegate::{settled_in_place, wait_for_navigation};
 use super::{
     abandon_view, abandon_view_keep_ucc, add_document_start_script, capture, cookie_store, drop,
     enable_media_devices, eval, flush_raf, frames, host_view, input, inspector_handler, loopback,
@@ -25,7 +25,9 @@ use super::{
     NO_NATIVE_DRAG_JS, RAF_SHIM_JS,
 };
 
-use crate::backend::common::{parse_snapshot, SNAPSHOT_DOM_WALKER_JS as SNAPSHOT_JS, WEBAUTHN_JS};
+use crate::backend::common::{
+    parse_snapshot, FragmentNav, SNAPSHOT_DOM_WALKER_JS as SNAPSHOT_JS, WEBAUTHN_JS,
+};
 
 /// A new page's window in points: a natural MacBook-class 1440x900, the
 /// logical size pages render at. Retina still doubles the pixel density
@@ -142,11 +144,25 @@ impl Engine for WkBackend {
             (p.web_view.clone(), p.nav_delegate.slot())
         };
         slot.borrow_mut().reset();
+        // A fragment of the current URL scrolls without a load, so no
+        // finish comes to wait for.
+        let current = unsafe { web_view.URL() }
+            .and_then(|u| u.absoluteString())
+            .map(|s| s.to_string())
+            .unwrap_or_default();
+        let fragment = crate::backend::common::fragment_navigation(&current, url);
+        if fragment == Some(FragmentNav::Current) {
+            let js = crate::backend::common::assign_location_js(url);
+            return eval_js_string(&web_view, &js, Duration::from_secs(5)).map(drop);
+        }
         let ns_url_str = NSString::from_str(url);
         let ns_url = NSURL::URLWithString(&ns_url_str)
             .ok_or_else(|| EngineError::Other(format!("invalid url: {url}")))?;
         let request = NSURLRequest::requestWithURL(&ns_url);
         let _ = unsafe { web_view.loadRequest(&request) };
+        if fragment.is_some() && settled_in_place(&slot) {
+            return Ok(());
+        }
         wait_for_navigation(&slot, crate::backend::common::nav_budget(), "navigate")
     }
 

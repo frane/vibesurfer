@@ -20,7 +20,7 @@ use super::input::{
     click_with, cursor_move_along_path, cursor_press_release, deliver_input, drag_from,
     input_origin, type_keys, wheel, window_title,
 };
-use super::loading::{load_result, wait_for_load};
+use super::loading::{load_result, navigate_and_wait, wait_for_load};
 use super::{run_loop_until, Opening, WpeBackend};
 use crate::engine::{
     ActTarget, Action, AuthBlob, CaptureScope, CursorOp, DataStore, Download, DownloadEntry,
@@ -178,8 +178,7 @@ impl Engine for WpeBackend {
         // document-start and survive the navigation, so this only has
         // to load and wait.
         let web_view = self.page_mut(page)?.web_view.clone();
-        web_view.load_uri(url);
-        wait_for_load(&web_view, "navigate")
+        navigate_and_wait(&web_view, url)
     }
 
     fn load_html(&mut self, page: PageHandle, url: &str, html: &str) -> EngineResult<()> {

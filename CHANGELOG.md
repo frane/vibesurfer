@@ -6,6 +6,9 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- `vs_goto` to the page's URL with a new `#fragment` scrolls in place and returns at once, on all three engines. It waited for a load that a fragment navigation never starts and answered `! TIMEOUT`. A goto to the URL the page shows, fragment included, scrolls to the fragment again without a reload, as browsers do; the same URL without a fragment still reloads. Cells `cell_goto_fragment_scrolls_in_place` (also through the intercept proxy) and `cell_open_with_fragment`.
+
 ## [0.3.4] - 2026-12-03
 
 ### Changed
