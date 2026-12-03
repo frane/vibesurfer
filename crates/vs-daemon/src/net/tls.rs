@@ -399,6 +399,9 @@ pub(crate) struct TlsStream {
     sock: TcpStream,
     conn: Arc<Mutex<rustls::Connection>>,
     raw: Vec<u8>,
+    /// Bytes off the socket rustls has not taken yet. Shared, so the
+    /// clone that reads on gets what the original read.
+    pending: Arc<Mutex<Vec<u8>>>,
 }
 
 impl TlsStream {
@@ -407,6 +410,7 @@ impl TlsStream {
             sock,
             conn: Arc::new(Mutex::new(conn)),
             raw: vec![0; 16 * 1024 + 256],
+            pending: Arc::default(),
         }
     }
 
@@ -419,6 +423,11 @@ impl TlsStream {
 }
 
 impl Read for TlsStream {
+    /// rustls refuses `read_tls` while more than its plaintext limit
+    /// (16 KiB) is decrypted and unread, and one socket read can carry
+    /// more records than that. So raw bytes go in only once the
+    /// plaintext is drained, one `read_tls` at a time, and what rustls
+    /// did not take waits in `pending`.
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
             {
@@ -432,14 +441,23 @@ impl Read for TlsStream {
                     Err(e) => return Err(e),
                 }
             }
-            let n = self.sock.read(&mut self.raw)?;
-            let mut c = self.conn.lock().expect("poisoned");
-            let mut rd = &self.raw[..n];
-            if n == 0 {
-                c.read_tls(&mut rd)?;
+            let have = !self.pending.lock().expect("poisoned").is_empty();
+            let mut eof = false;
+            if !have {
+                let n = self.sock.read(&mut self.raw)?;
+                eof = n == 0;
+                self.pending
+                    .lock()
+                    .expect("poisoned")
+                    .extend_from_slice(&self.raw[..n]);
             }
-            while !rd.is_empty() {
-                c.read_tls(&mut rd)?;
+            let mut c = self.conn.lock().expect("poisoned");
+            {
+                let mut p = self.pending.lock().expect("poisoned");
+                let took = c.read_tls(&mut p.as_slice())?;
+                p.drain(..took);
+            }
+            if !eof {
                 if let Err(e) = c.process_new_packets() {
                     let _ = Self::flush_tls(&mut c, &mut self.sock);
                     return Err(tls_err(e));
@@ -481,6 +499,7 @@ impl Stream {
                 sock: t.sock.try_clone()?,
                 conn: t.conn.clone(),
                 raw: vec![0; t.raw.len()],
+                pending: t.pending.clone(),
             }),
         })
     }
@@ -553,5 +572,54 @@ mod unit {
         // A leaf from a reloaded CA chains to the stored certificate.
         let leaf = b.leaf("example.test").unwrap();
         assert_eq!(leaf.cert[1].as_ref(), a.ca_der());
+    }
+
+    // A reader slower than the sender: socket reads then carry more
+    // records than rustls will hold decrypted, which once failed with
+    // "received plaintext buffer full".
+    #[test]
+    fn slow_reader_gets_every_byte() {
+        let mitm = Arc::new(Mitm::new(None, vec![]).unwrap());
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = l.local_addr().unwrap();
+        let total: usize = 4 << 20;
+        let data: Vec<u8> = (0..total).map(|i| (i % 251) as u8).collect();
+        let sent = data.clone();
+        let m = mitm.clone();
+        let server = std::thread::spawn(move || {
+            let (sock, _) = l.accept().unwrap();
+            let mut s = m.accept(sock, &[], "localhost").unwrap();
+            // Writes of every size, so record and socket-read
+            // boundaries drift apart.
+            let (mut off, mut n) = (0, 1);
+            while off < total {
+                let end = (off + n).min(total);
+                s.write_all(&sent[off..end]).unwrap();
+                off = end;
+                n = n * 7 % 20_000 + 1;
+            }
+            s.flush().unwrap();
+            s.finish();
+        });
+        let sock = TcpStream::connect(addr).unwrap();
+        let mut c = mitm.connect(sock, "localhost", true).unwrap();
+        let mut got = Vec::with_capacity(total);
+        let mut buf = [0u8; 1000];
+        let mut reads = 0u32;
+        loop {
+            // Let the sender fill the socket now and then.
+            reads += 1;
+            if reads.is_multiple_of(500) {
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            let n = c.read(&mut buf).unwrap();
+            if n == 0 {
+                break;
+            }
+            got.extend_from_slice(&buf[..n]);
+        }
+        server.join().unwrap();
+        assert_eq!(got.len(), total);
+        assert!(got == data, "bytes differ");
     }
 }
