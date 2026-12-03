@@ -1,0 +1,294 @@
+[
+  {
+    "task": "Wikipedia: WebKit article, then the Safari link",
+    "tool": "vibesurfer",
+    "toolChars": 9149,
+    "toolCount": 20,
+    "steps": [
+      {
+        "label": "session",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "open",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "view (full tree)",
+        "bytes": 169471,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 475943,
+        "error": false
+      },
+      {
+        "label": "view (new page)",
+        "bytes": 18,
+        "error": false
+      },
+      {
+        "label": "session close",
+        "bytes": 18,
+        "error": false
+      }
+    ],
+    "total": 645540
+  },
+  {
+    "task": "Wikipedia: WebKit article, then the Safari link",
+    "tool": "Playwright MCP",
+    "toolChars": 21199,
+    "toolCount": 25,
+    "steps": [
+      {
+        "label": "navigate",
+        "bytes": 303,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (page)",
+        "bytes": 228806,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 340,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (after click)",
+        "bytes": 532214,
+        "error": false
+      },
+      {
+        "label": "close",
+        "bytes": 114,
+        "error": false
+      }
+    ],
+    "total": 761777
+  },
+  {
+    "task": "Hacker News: front page, then the top story's comments",
+    "tool": "vibesurfer",
+    "toolChars": 9149,
+    "toolCount": 20,
+    "steps": [
+      {
+        "label": "session",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "open",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "view (full tree)",
+        "bytes": 23834,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 45264,
+        "error": false
+      },
+      {
+        "label": "view (new page)",
+        "bytes": 18,
+        "error": false
+      },
+      {
+        "label": "session close",
+        "bytes": 18,
+        "error": false
+      }
+    ],
+    "total": 69224
+  },
+  {
+    "task": "Hacker News: front page, then the top story's comments",
+    "tool": "Playwright MCP",
+    "toolChars": 21199,
+    "toolCount": 25,
+    "steps": [
+      {
+        "label": "navigate",
+        "bytes": 282,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (page)",
+        "bytes": 42904,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 342,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (after click)",
+        "bytes": 81073,
+        "error": false
+      },
+      {
+        "label": "close",
+        "bytes": 114,
+        "error": false
+      }
+    ],
+    "total": 124715
+  },
+  {
+    "task": "MDN: Array reference, then Array.prototype.map()",
+    "tool": "vibesurfer",
+    "toolChars": 9149,
+    "toolCount": 20,
+    "steps": [
+      {
+        "label": "session",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "open",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "view (full tree)",
+        "bytes": 68796,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 39390,
+        "error": false
+      },
+      {
+        "label": "view (new page)",
+        "bytes": 206,
+        "error": false
+      },
+      {
+        "label": "session close",
+        "bytes": 18,
+        "error": false
+      }
+    ],
+    "total": 108500
+  },
+  {
+    "task": "MDN: Array reference, then Array.prototype.map()",
+    "tool": "Playwright MCP",
+    "toolChars": 21199,
+    "toolCount": 25,
+    "steps": [
+      {
+        "label": "navigate",
+        "bytes": 544,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (page)",
+        "bytes": 150425,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 565,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (after click)",
+        "bytes": 64749,
+        "error": false
+      },
+      {
+        "label": "close",
+        "bytes": 114,
+        "error": false
+      }
+    ],
+    "total": 216397
+  },
+  {
+    "task": "Hacker News thread: collapse the first comment (in place)",
+    "tool": "vibesurfer",
+    "toolChars": 9149,
+    "toolCount": 20,
+    "steps": [
+      {
+        "label": "session",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "open",
+        "bytes": 45,
+        "error": false
+      },
+      {
+        "label": "view (full tree)",
+        "bytes": 4865,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 2771,
+        "error": false
+      },
+      {
+        "label": "view (new page)",
+        "bytes": 18,
+        "error": false
+      },
+      {
+        "label": "session close",
+        "bytes": 18,
+        "error": false
+      }
+    ],
+    "total": 7762
+  },
+  {
+    "task": "Hacker News thread: collapse the first comment (in place)",
+    "tool": "Playwright MCP",
+    "toolChars": 21199,
+    "toolCount": 25,
+    "steps": [
+      {
+        "label": "navigate",
+        "bytes": 315,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (page)",
+        "bytes": 8945,
+        "error": false
+      },
+      {
+        "label": "click",
+        "bytes": 436,
+        "error": false
+      },
+      {
+        "label": "read snapshot file (after click)",
+        "bytes": 5370,
+        "error": false
+      },
+      {
+        "label": "close",
+        "bytes": 114,
+        "error": false
+      }
+    ],
+    "total": 15180
+  }
+]
