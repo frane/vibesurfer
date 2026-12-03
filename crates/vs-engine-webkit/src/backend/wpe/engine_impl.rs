@@ -17,8 +17,9 @@ use vs_protocol::{Ref, Tree};
 use super::cookies;
 use super::host::{eval_js_string, host_page};
 use super::input::{
-    click_with, cursor_move_along_path, cursor_press_release, deliver_input, drag_from,
-    input_origin, type_keys, wheel, window_title,
+    click_with, cursor_move_along_path, cursor_press_release, deliver_input, drag_with,
+    input_counts, input_counts_with, input_origin, press_button, type_keys, wait_landed, wheel,
+    window_title, RELEASE_LAND_BUDGET,
 };
 use super::loading::{load_result, navigate_and_wait, wait_for_load};
 use super::{run_loop_until, Opening, WpeBackend};
@@ -657,14 +658,28 @@ impl Engine for WpeBackend {
         // the same as every other page op, even though the keys go to
         // whatever holds focus rather than to a page handle.
         self.forget_new_window(page)?;
-        let (cursor, tile) = {
+        let (cursor, tile, web_view) = {
             let p = self.page_mut(page)?;
-            (p.last_mouse.get(), p.origin.get())
+            (p.last_mouse.get(), p.origin.get(), p.web_view.clone())
         };
-        type_keys(page, cursor, tile, text, mode)?;
+        let base = input_counts_with(&web_view, crate::backend::common::KEY_COUNTS_JS);
+        // Return once the page has every keyup, rather than after a fixed
+        // settle; without the count (focus in a frame), the settle.
+        let landed = |keys| {
+            wait_landed(
+                &web_view,
+                base.as_ref(),
+                keys,
+                0,
+                Duration::from_secs(1),
+                Duration::from_millis(150),
+            );
+        };
+        type_keys(page, cursor, tile, text, mode, &landed)?;
         self.follow_new_window(page, false)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn cursor_op(&mut self, page: PageHandle, op: CursorOp, mode: InputMode) -> EngineResult<()> {
         self.forget_new_window(page)?;
         let p = self.page_mut(page)?;
@@ -684,6 +699,18 @@ impl Engine for WpeBackend {
             cursor_move_along_path(dispatcher, from, to, origin, humanize_mode, seed, held)
         };
         let point = |x, y| vs_humanize::Point { x, y };
+        // A release waits until the page has its mouseup: a drop runs in
+        // the page's mouseup handling.
+        let release_lands = |base: Option<crate::backend::common::InputCounts>| {
+            wait_landed(
+                &p.web_view,
+                base.as_ref(),
+                0,
+                1,
+                RELEASE_LAND_BUDGET,
+                Duration::from_millis(30),
+            );
+        };
         let landed = match op {
             CursorOp::MoveTo { x, y } | CursorOp::HoverAt { x, y } => {
                 move_to(start, point(x, y), false)?
@@ -693,14 +720,51 @@ impl Engine for WpeBackend {
                 cursor_press_release(dispatcher, landed, origin, humanize_mode)?;
                 landed
             }
-            CursorOp::Drag { x1, y1, x2, y2 } => {
+            CursorOp::Drag {
+                x1,
+                y1,
+                x2,
+                y2,
+                modifiers,
+            } => {
                 let pressed_at = move_to(start, point(x1, y1), false)?;
-                let landed = drag_from(dispatcher, || move_to(pressed_at, point(x2, y2), true))?;
-                // After the OS-level drag, fire the HTML5 DragEvent
-                // chain in JS so react-dnd / React-Flow HTML5 targets
-                // observe the drop.
-                let html5_js = crate::backend::common::build_html5_drag_js(x1, y1, x2, y2);
-                let _ = eval_js_string(&p.web_view, &html5_js, Duration::from_secs(2));
+                let base = input_counts(&p.web_view);
+                let landed = drag_with(
+                    dispatcher,
+                    &p.window,
+                    pressed_at,
+                    point(x2, y2),
+                    origin,
+                    humanize_mode,
+                    seed,
+                    modifiers,
+                )?;
+                deliver_input(dispatcher, &p.window);
+                release_lands(base);
+                landed
+            }
+            CursorOp::Down {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
+                let landed = move_to(start, point(x, y), false)?;
+                press_button(dispatcher, button, modifiers, true)?;
+                landed
+            }
+            CursorOp::Up {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
+                let landed = move_to(start, point(x, y), true)?;
+                deliver_input(dispatcher, &p.window);
+                let base = input_counts(&p.web_view);
+                press_button(dispatcher, button, modifiers, false)?;
+                deliver_input(dispatcher, &p.window);
+                release_lands(base);
                 landed
             }
             CursorOp::Click { x, y, opts } => {
@@ -718,7 +782,10 @@ impl Engine for WpeBackend {
         deliver_input(dispatcher, &p.window);
         self.follow_new_window(
             page,
-            matches!(op, CursorOp::ClickAt { .. } | CursorOp::Click { .. }),
+            matches!(
+                op,
+                CursorOp::ClickAt { .. } | CursorOp::Click { .. } | CursorOp::Up { .. }
+            ),
         )
     }
 

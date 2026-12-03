@@ -14,14 +14,169 @@ pub(crate) fn cursor_seed(op: crate::engine::CursorOp) -> u64 {
         CursorOp::MoveTo { x, y }
         | CursorOp::HoverAt { x, y }
         | CursorOp::ClickAt { x, y }
-        | CursorOp::Click { x, y, .. } => (x, y, 0.0, 0.0),
+        | CursorOp::Click { x, y, .. }
+        | CursorOp::Down { x, y, .. }
+        | CursorOp::Up { x, y, .. } => (x, y, 0.0, 0.0),
         CursorOp::Wheel { x, y, dx, dy } => (x, y, dx, dy),
-        CursorOp::Drag { x1, y1, x2, y2 } => (x1, y1, x2, y2),
+        CursorOp::Drag { x1, y1, x2, y2, .. } => (x1, y1, x2, y2),
     };
     a.to_bits().wrapping_mul(0x9E37_79B9_7F4A_7C15)
         ^ b.to_bits().wrapping_mul(0xBF58_476D_1CE4_E5B9)
         ^ c.to_bits().wrapping_mul(0x94D0_49BB_1331_11EB)
         ^ d.to_bits()
+}
+
+/// One pointer move of a drag and the wait after it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) struct DragStep {
+    pub point: vs_humanize::Point,
+    pub wait_ms: u64,
+}
+
+/// Milliseconds between the moves of a robotic or careful drag: about a
+/// frame, so engines that coalesce moves per frame deliver each one.
+const DRAG_STEP_MS: u64 = 16;
+
+/// The moves a drag makes from `start` to `end` with the button held.
+/// A drag needs moves along the way, not one jump: engines start an
+/// HTML5 drag only after the pointer leaves a few px of the press, and
+/// a page sees `dragenter`/`dragover`/`dragleave` for what is under each
+/// move. Human mode follows its humanized path; the others go in a
+/// straight line, a nudge first, then about one step per 40 px. Every
+/// drag ends with two moves on the target (a px apart, so no engine
+/// drops the second as unchanged), so the target sees several
+/// `dragover`s before the release.
+pub(crate) fn drag_steps(
+    start: vs_humanize::Point,
+    end: vs_humanize::Point,
+    mode: vs_humanize::InputMode,
+    seed: u64,
+) -> Vec<DragStep> {
+    let lerp = |t: f64| vs_humanize::Point {
+        x: start.x + (end.x - start.x) * t,
+        y: start.y + (end.y - start.y) * t,
+    };
+    let (dx, dy) = (end.x - start.x, end.y - start.y);
+    let dist = dx.hypot(dy);
+    let mut steps = Vec::new();
+    if matches!(mode, vs_humanize::InputMode::Human) {
+        let mut prev = 0_u128;
+        for s in vs_humanize::mouse_path(start, end, mode, seed) {
+            if s.kind != vs_humanize::MouseStepKind::Move {
+                continue;
+            }
+            let at = s.at.as_millis();
+            if let Some(last) = steps.last_mut() {
+                let last: &mut DragStep = last;
+                last.wait_ms = u64::try_from(at.saturating_sub(prev)).unwrap_or(0);
+            }
+            prev = at;
+            steps.push(DragStep {
+                point: s.point,
+                wait_ms: 0,
+            });
+        }
+    } else if dist > 0.0 {
+        // The nudge: 6 px towards the end, past every engine's drag
+        // threshold for an element (a link's is larger; the steps after
+        // pass it).
+        let nudge = (6.0 / dist).min(1.0);
+        steps.push(DragStep {
+            point: lerp(nudge),
+            wait_ms: DRAG_STEP_MS,
+        });
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let n = ((dist / 40.0).ceil() as u32).clamp(3, 12);
+        // Up to the last step short of the end; the two below finish.
+        for i in 1..n {
+            steps.push(DragStep {
+                point: lerp(f64::from(i) / f64::from(n)),
+                wait_ms: DRAG_STEP_MS,
+            });
+        }
+    }
+    // Two last moves on the target: one a px short, then the end itself.
+    let short = if dist >= 1.0 {
+        lerp(1.0 - 1.0 / dist)
+    } else {
+        vs_humanize::Point {
+            x: end.x - 1.0,
+            y: end.y,
+        }
+    };
+    for point in [short, end] {
+        if let Some(last) = steps.last_mut() {
+            last.wait_ms = last.wait_ms.max(DRAG_STEP_MS);
+        }
+        steps.push(DragStep {
+            point,
+            wait_ms: DRAG_STEP_MS,
+        });
+    }
+    steps
+}
+
+/// The document's trusted keyup and mouseup counts and its id, as
+/// `keys,ups,id` (see `input_shim.js`), or `none` without the shim.
+pub(crate) const INPUT_COUNTS_JS: &str =
+    "(function(){var s=window.__vsInput;return s?s.keys+','+s.ups+','+s.id:'none';})()";
+
+/// [`INPUT_COUNTS_JS`] for typing: `none` when focus is in a frame,
+/// whose document counts the keys instead. Windows needs no wait: a
+/// DevTools key event returns once the renderer handled it.
+#[cfg(not(target_os = "windows"))]
+pub(crate) const KEY_COUNTS_JS: &str = "(function(){var a=document.activeElement,s=window.__vsInput;if(!s||(a&&/^I?FRAME$/.test(a.tagName)))return 'none';return s.keys+','+s.ups+','+s.id;})()";
+
+/// What [`INPUT_COUNTS_JS`] read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct InputCounts {
+    pub keys: u64,
+    pub ups: u64,
+    pub doc: String,
+}
+
+impl InputCounts {
+    /// From an eval result (bare or JSON-quoted); `None` without the shim.
+    pub(crate) fn parse(raw: &str) -> Option<Self> {
+        let s = serde_json::from_str::<String>(raw).unwrap_or_else(|_| raw.to_string());
+        let mut parts = s.trim().splitn(3, ',');
+        let keys = parts.next()?.parse().ok()?;
+        let ups = parts.next()?.parse().ok()?;
+        let doc = parts.next()?.to_string();
+        Some(Self { keys, ups, doc })
+    }
+}
+
+/// Wait until the page has seen `keys` more trusted keyups and `ups`
+/// more mouseups than `base`, or another document replaced it (a key or
+/// release that navigated), polling with `eval` and turning the engine's
+/// loop with `pause` in between. Engines queue input to the web process,
+/// so the last event may land a while after it was sent; this returns as
+/// soon as it has, rather than after a fixed settle. `false` when
+/// `budget` ran out first.
+pub(crate) fn wait_input_landed(
+    mut eval: impl FnMut(&str) -> Option<String>,
+    mut pause: impl FnMut(std::time::Duration),
+    base: &InputCounts,
+    keys: u64,
+    ups: u64,
+    budget: std::time::Duration,
+) -> bool {
+    let deadline = std::time::Instant::now() + budget;
+    loop {
+        let now = eval(INPUT_COUNTS_JS).and_then(|r| InputCounts::parse(&r));
+        let landed = match now {
+            None => true,
+            Some(n) => n.doc != base.doc || (n.keys >= base.keys + keys && n.ups >= base.ups + ups),
+        };
+        if landed {
+            return true;
+        }
+        if std::time::Instant::now() >= deadline {
+            return false;
+        }
+        pause(std::time::Duration::from_millis(2));
+    }
 }
 
 /// Milliseconds between keys when typing carefully.
@@ -93,7 +248,65 @@ impl KeyCadence {
 
 #[cfg(test)]
 mod tests {
-    use super::{InputMode, KeyCadence};
+    use super::{drag_steps, InputMode, KeyCadence};
+
+    #[test]
+    fn a_robotic_drag_moves_along_the_way_and_twice_on_the_target() {
+        let p = |x, y| vs_humanize::Point { x, y };
+        let steps = drag_steps(p(100.0, 100.0), p(500.0, 100.0), InputMode::Robotic, 1);
+        assert!(steps.len() >= 6, "{steps:?}");
+        assert!((steps[0].point.x - 106.0).abs() < 1e-9, "a nudge first");
+        let n = steps.len();
+        assert_eq!(steps[n - 1].point, p(500.0, 100.0));
+        assert!((steps[n - 2].point.x - 499.0).abs() < 1e-9);
+        assert!(steps.windows(2).all(|w| w[0].point.x <= w[1].point.x));
+        assert!(steps.iter().all(|s| s.wait_ms >= 16));
+    }
+
+    #[test]
+    fn input_waits_for_its_counts_or_a_new_document() {
+        use super::{wait_input_landed, InputCounts};
+        use std::time::Duration;
+        let base = InputCounts::parse("\"3,1,abc\"").unwrap();
+        assert_eq!((base.keys, base.ups, base.doc.as_str()), (3, 1, "abc"));
+        assert!(InputCounts::parse("none").is_none());
+        let mut seen = vec!["4,1,abc", "5,1,abc"].into_iter();
+        let done = wait_input_landed(
+            |_| seen.next().map(str::to_string),
+            |_| {},
+            &base,
+            2,
+            0,
+            Duration::from_secs(1),
+        );
+        assert!(done);
+        let other = wait_input_landed(
+            |_| Some("0,0,xyz".into()),
+            |_| {},
+            &base,
+            5,
+            0,
+            Duration::from_secs(1),
+        );
+        assert!(other, "a new document ends the wait");
+        let never = wait_input_landed(
+            |_| Some("3,1,abc".into()),
+            |_| {},
+            &base,
+            1,
+            0,
+            Duration::from_millis(20),
+        );
+        assert!(!never);
+    }
+
+    #[test]
+    fn a_human_drag_ends_on_the_target() {
+        let p = |x, y| vs_humanize::Point { x, y };
+        let steps = drag_steps(p(10.0, 10.0), p(300.0, 200.0), InputMode::Human, 7);
+        assert!(steps.len() > 3);
+        assert_eq!(steps.last().unwrap().point, p(300.0, 200.0));
+    }
 
     #[test]
     fn robotic_types_back_to_back() {

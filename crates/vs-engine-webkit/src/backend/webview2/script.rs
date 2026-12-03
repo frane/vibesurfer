@@ -79,18 +79,8 @@ pub(super) fn cdp_click(
     at: vs_humanize::Point,
     opts: crate::engine::ClickOpts,
 ) -> EngineResult<()> {
-    use crate::engine::MouseButton;
-    let button = match opts.button {
-        MouseButton::Left => "left",
-        MouseButton::Right => "right",
-        MouseButton::Middle => "middle",
-    };
-    let m = opts.modifiers;
-    // Alt=1, Ctrl=2, Meta=4, Shift=8.
-    let modifiers = u8::from(m.alt)
-        | (u8::from(m.ctrl) << 1)
-        | (u8::from(m.meta) << 2)
-        | (u8::from(m.shift) << 3);
+    let button = cdp_button(opts.button);
+    let modifiers = cdp_modifiers(opts.modifiers);
     for n in 1..=opts.count.max(1) {
         for ty in ["mousePressed", "mouseReleased"] {
             let params = serde_json::json!({
@@ -101,6 +91,54 @@ pub(super) fn cdp_click(
         }
     }
     Ok(())
+}
+
+/// DevTools' modifier bits: Alt=1, Ctrl=2, Meta=4, Shift=8.
+fn cdp_modifiers(m: crate::engine::Modifiers) -> u8 {
+    u8::from(m.alt) | (u8::from(m.ctrl) << 1) | (u8::from(m.meta) << 2) | (u8::from(m.shift) << 3)
+}
+
+fn cdp_button(b: crate::engine::MouseButton) -> &'static str {
+    use crate::engine::MouseButton;
+    match b {
+        MouseButton::Left => "left",
+        MouseButton::Right => "right",
+        MouseButton::Middle => "middle",
+    }
+}
+
+/// One DevTools mouse event of `kind` (`mousePressed`, `mouseMoved`,
+/// `mouseReleased`) at `at`. `held` is the button pressed during it: the
+/// one a press or release is about, or the one held through a move. The
+/// `buttons` mask is what stays pressed after the event. `SendMouseInput`
+/// has no Alt or Meta, so presses, drags and releases go this way.
+pub(super) fn cdp_mouse(
+    web_view: &ICoreWebView2,
+    kind: &str,
+    at: vs_humanize::Point,
+    held: Option<crate::engine::MouseButton>,
+    modifiers: crate::engine::Modifiers,
+) -> EngineResult<()> {
+    use crate::engine::MouseButton;
+    let mask = |b: MouseButton| match b {
+        MouseButton::Left => 1,
+        MouseButton::Right => 2,
+        MouseButton::Middle => 4,
+    };
+    let buttons = match held {
+        Some(b) if kind != "mouseReleased" => mask(b),
+        _ => 0,
+    };
+    let mut params = serde_json::json!({
+        "type": kind, "x": at.x, "y": at.y,
+        "button": held.map_or("none", cdp_button),
+        "buttons": buttons,
+        "modifiers": cdp_modifiers(modifiers),
+    });
+    if kind != "mouseMoved" {
+        params["clickCount"] = serde_json::Value::from(1);
+    }
+    call_cdp(web_view, "Input.dispatchMouseEvent", &params.to_string()).map(|_| ())
 }
 
 /// How one character is spelled to `Input.dispatchKeyEvent`.

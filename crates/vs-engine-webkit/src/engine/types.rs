@@ -67,8 +67,30 @@ pub enum CursorOp {
     /// Hover (mouseover) at `(x, y)`.
     HoverAt { x: f64, y: f64 },
     /// Press at `(x1, y1)`, drag along a humanized path to `(x2, y2)`,
-    /// release.
-    Drag { x1: f64, y1: f64, x2: f64, y2: f64 },
+    /// release, with `modifiers` held throughout. A drag that starts an
+    /// HTML5 drag gets the spec's event chain (see `input_shim.js`).
+    Drag {
+        x1: f64,
+        y1: f64,
+        x2: f64,
+        y2: f64,
+        modifiers: Modifiers,
+    },
+    /// Move to `(x, y)`, then press `button` and keep it held: later
+    /// moves are drags until [`CursorOp::Up`].
+    Down {
+        x: f64,
+        y: f64,
+        button: MouseButton,
+        modifiers: Modifiers,
+    },
+    /// Move to `(x, y)`, then release `button`.
+    Up {
+        x: f64,
+        y: f64,
+        button: MouseButton,
+        modifiers: Modifiers,
+    },
     /// Click at `(x, y)` with another button, a click count above one
     /// or modifier keys held: native events throughout, so the page
     /// sees trusted `mousedown`/`mouseup`/`click` (`auxclick`,
@@ -91,11 +113,40 @@ impl CursorOp {
             Self::MoveTo { x, y } => Self::MoveTo { x: x * z, y: y * z },
             Self::ClickAt { x, y } => Self::ClickAt { x: x * z, y: y * z },
             Self::HoverAt { x, y } => Self::HoverAt { x: x * z, y: y * z },
-            Self::Drag { x1, y1, x2, y2 } => Self::Drag {
+            Self::Drag {
+                x1,
+                y1,
+                x2,
+                y2,
+                modifiers,
+            } => Self::Drag {
                 x1: x1 * z,
                 y1: y1 * z,
                 x2: x2 * z,
                 y2: y2 * z,
+                modifiers,
+            },
+            Self::Down {
+                x,
+                y,
+                button,
+                modifiers,
+            } => Self::Down {
+                x: x * z,
+                y: y * z,
+                button,
+                modifiers,
+            },
+            Self::Up {
+                x,
+                y,
+                button,
+                modifiers,
+            } => Self::Up {
+                x: x * z,
+                y: y * z,
+                button,
+                modifiers,
             },
             Self::Click { x, y, opts } => Self::Click {
                 x: x * z,

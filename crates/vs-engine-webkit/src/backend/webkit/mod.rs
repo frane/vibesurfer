@@ -60,7 +60,7 @@ use vs_protocol::Ref;
 use eval::{eval_js_string, run_loop_until};
 use nav_delegate::{wait_for_navigation, NavDelegate, NavSlot, NavState};
 
-use super::common::NO_NATIVE_DRAG_JS;
+use super::common::INPUT_SHIM_JS;
 use super::native_download::SharedDownloads;
 
 use popups::{popup_closed, spawn_popup, PopupQueue};
@@ -105,6 +105,9 @@ struct WkPage {
     /// path start for the next move. Initial value (0,0) is the
     /// page-load default before the agent has moved the pointer.
     last_mouse: std::cell::Cell<vs_humanize::Point>,
+    /// The button `vs_mouse_down` left pressed: moves until the release
+    /// are drags.
+    held: std::cell::Cell<Option<crate::engine::MouseButton>>,
     /// Subframes that reported in, for `eval_js_in_frame`. Shared with
     /// popups, which share the content controller.
     frames: frames::FrameList,
@@ -312,6 +315,7 @@ impl WkBackend {
                     cookie_baseline: std::cell::RefCell::new(None),
                     cookie_next_seq: std::cell::RefCell::new(0),
                     last_mouse: std::cell::Cell::new(vs_humanize::Point { x: 0.0, y: 0.0 }),
+                    held: std::cell::Cell::new(None),
                     frames: frames.clone(),
                     proxy_port,
                     loopback,
@@ -548,7 +552,9 @@ fn vs_humanize_seed_for_xy(op: CursorOp) -> u64 {
         | CursorOp::HoverAt { x, y }
         | CursorOp::ClickAt { x, y }
         | CursorOp::Wheel { x, y, .. }
-        | CursorOp::Click { x, y, .. } => (x, y),
+        | CursorOp::Click { x, y, .. }
+        | CursorOp::Down { x, y, .. }
+        | CursorOp::Up { x, y, .. } => (x, y),
         CursorOp::Drag { x1, y1, .. } => (x1, y1),
     };
     let xi = a.to_bits();

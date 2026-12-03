@@ -21,9 +21,14 @@ use crate::engine::{
 
 use super::cookies;
 use super::host::host_view;
-use super::input::{point_at, wv2_drag, wv2_move_along_path, wv2_press_release, wv2_wheel};
+use super::input::{
+    cdp_drag, cdp_move_held, input_counts, point_at, wait_released, wv2_move_along_path,
+    wv2_press_release, wv2_wheel,
+};
 use super::navigation::{navigate_and_wait, navigate_to_fragment};
-use super::script::{add_init_script, call_cdp, cdp_click, cdp_key_events, execute_script};
+use super::script::{
+    add_init_script, call_cdp, cdp_click, cdp_key_events, cdp_mouse, execute_script,
+};
 use super::wait::{failed, run_async, CALL_BUDGET};
 use super::{ViewOrigin, Webview2Backend};
 
@@ -606,15 +611,24 @@ impl Engine for Webview2Backend {
         self.follow_new_window(page, false)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn cursor_op(&mut self, page: PageHandle, op: CursorOp, mode: InputMode) -> EngineResult<()> {
         self.forget_new_window(page)?;
         let p = self.page_mut(page)?;
         let comp = p.comp_controller.clone();
+        let web_view = p.web_view.clone();
         let humanize_mode = vs_humanize::InputMode::from(mode);
         let start = p.last_mouse.get();
+        let held = p.held.get();
         let seed = crate::backend::common::cursor_seed(op);
-        let move_to = |from, to| wv2_move_along_path(&comp, from, to, humanize_mode, seed);
+        // With a button held by `vs_mouse_down`, moves are DevTools drags
+        // that keep it (and its keys) pressed.
+        let move_to = |from, to| match held {
+            Some(h) => cdp_move_held(&web_view, from, to, humanize_mode, seed, h),
+            None => wv2_move_along_path(&comp, from, to, humanize_mode, seed),
+        };
         let point = |x, y| vs_humanize::Point { x, y };
+        let mut now_held = held;
         let landed = match op {
             CursorOp::MoveTo { x, y } | CursorOp::HoverAt { x, y } => move_to(start, point(x, y))?,
             CursorOp::ClickAt { x, y } => {
@@ -622,19 +636,53 @@ impl Engine for Webview2Backend {
                 wv2_press_release(&comp, landed)?;
                 landed
             }
-            CursorOp::Drag { x1, y1, x2, y2 } => {
+            CursorOp::Drag {
+                x1,
+                y1,
+                x2,
+                y2,
+                modifiers,
+            } => {
                 let pressed_at = move_to(start, point(x1, y1))?;
-                let landed = wv2_drag(&comp, pressed_at, |from| move_to(from, point(x2, y2)))?;
-                // After the OS-level drag, fire the HTML5 DragEvent
-                // chain in JS so react-dnd / React-Flow HTML5 targets
-                // observe the drop.
-                let html5_js = crate::backend::common::build_html5_drag_js(x1, y1, x2, y2);
-                let _ = execute_script(&p.web_view, &html5_js);
+                let base = input_counts(&web_view);
+                let landed = cdp_drag(
+                    &web_view,
+                    pressed_at,
+                    point(x2, y2),
+                    humanize_mode,
+                    seed,
+                    modifiers,
+                )?;
+                wait_released(&web_view, base.as_ref());
+                landed
+            }
+            CursorOp::Down {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
+                let landed = move_to(start, point(x, y))?;
+                cdp_mouse(&web_view, "mousePressed", landed, Some(button), modifiers)?;
+                now_held = Some((button, modifiers));
+                landed
+            }
+            CursorOp::Up {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
+                let landed = move_to(start, point(x, y))?;
+                let base = input_counts(&web_view);
+                cdp_mouse(&web_view, "mouseReleased", landed, Some(button), modifiers)?;
+                wait_released(&web_view, base.as_ref());
+                now_held = None;
                 landed
             }
             CursorOp::Click { x, y, opts } => {
                 let landed = move_to(start, point(x, y))?;
-                cdp_click(&p.web_view, landed, opts)?;
+                cdp_click(&web_view, landed, opts)?;
                 landed
             }
             CursorOp::Wheel { x, y, dx, dy } => {
@@ -644,9 +692,13 @@ impl Engine for Webview2Backend {
             }
         };
         p.last_mouse.set(landed);
+        p.held.set(now_held);
         self.follow_new_window(
             page,
-            matches!(op, CursorOp::ClickAt { .. } | CursorOp::Click { .. }),
+            matches!(
+                op,
+                CursorOp::ClickAt { .. } | CursorOp::Click { .. } | CursorOp::Up { .. }
+            ),
         )
     }
 

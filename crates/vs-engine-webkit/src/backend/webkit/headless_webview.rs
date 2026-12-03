@@ -14,8 +14,9 @@
 //! server. WebKit still believes a drag is in flight, so the next
 //! synthesized mouse-up must end it ([`end_suppressed_drag`]); without
 //! that the page stays in drag state and ignores further mouse input.
-//! Pages still get their HTML5 drag events from the JS chain `vs drag`
-//! dispatches (`build_html5_drag_js`).
+//! The input shim (`input_shim.js`) cancels the drag for the engine at
+//! its `dragstart` and runs the page's HTML5 drag itself, so this is the
+//! backstop for a document without the shim.
 
 use std::cell::Cell;
 

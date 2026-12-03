@@ -454,7 +454,8 @@ pub enum Command {
         #[arg(long, short = 'M', default_value = "human")]
         mode: String,
     },
-    /// Drag from `(x1, y1)` to `(x2, y2)`.
+    /// Drag from `(x1, y1)` to `(x2, y2)`. Over a draggable element the
+    /// page gets the HTML5 drag events.
     #[command(visible_alias = "dr")]
     Drag {
         page: String,
@@ -466,6 +467,44 @@ pub enum Command {
         token: String,
         #[arg(long, short = 'M', default_value = "human")]
         mode: String,
+        /// Held keys: shift,ctrl,alt,meta.
+        #[arg(long)]
+        modifiers: Option<String>,
+    },
+    /// Move to `(x, y)` and press a mouse button, holding it until
+    /// `mouse-up`: moves in between drag.
+    #[command(visible_alias = "md")]
+    MouseDown {
+        page: String,
+        x: f64,
+        y: f64,
+        #[arg(long)]
+        token: String,
+        #[arg(long, short = 'M', default_value = "human")]
+        mode: String,
+        /// left | right | middle.
+        #[arg(long)]
+        button: Option<String>,
+        /// Held keys: shift,ctrl,alt,meta.
+        #[arg(long)]
+        modifiers: Option<String>,
+    },
+    /// Move to `(x, y)` and release the button `mouse-down` pressed.
+    #[command(visible_alias = "mu")]
+    MouseUp {
+        page: String,
+        x: f64,
+        y: f64,
+        #[arg(long)]
+        token: String,
+        #[arg(long, short = 'M', default_value = "human")]
+        mode: String,
+        /// left | right | middle.
+        #[arg(long)]
+        button: Option<String>,
+        /// Held keys: shift,ctrl,alt,meta.
+        #[arg(long)]
+        modifiers: Option<String>,
     },
     /// Prompt the user (in the terminal that ran vs) for a value, then
     /// fill it into a ref. The value is read from tty by the CLI and

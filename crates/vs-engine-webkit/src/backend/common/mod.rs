@@ -23,13 +23,17 @@ use vs_protocol::{Node, Op, Ref, Role, Tree};
 
 #[cfg(not(target_os = "macos"))]
 pub(crate) use act::ref_click_point;
-pub(crate) use act::{build_html5_drag_js, run_act, run_layout, run_wait};
+pub(crate) use act::{run_act, run_layout, run_wait};
 pub(crate) use auth::{run_load_storage_only, run_save_storage_only};
 pub(crate) use download::{run_download, run_download_list};
 pub(crate) use fragment::{assign_location_js, fragment_navigation, FragmentNav, FRAGMENT_GRACE};
 #[cfg(not(target_os = "macos"))]
 pub(crate) use input::cursor_seed;
-pub(crate) use input::KeyCadence;
+pub(crate) use input::{
+    drag_steps, wait_input_landed, InputCounts, KeyCadence, INPUT_COUNTS_JS,
+};
+#[cfg(not(target_os = "windows"))]
+pub(crate) use input::KEY_COUNTS_JS;
 pub(crate) use inspect::{
     cookie_to_storage_entry, diff_cookies, run_dom, run_eval, run_performance, run_script_source,
     run_scripts, run_storage,
@@ -162,26 +166,22 @@ fn build_node(v: &serde_json::Value) -> Option<Node> {
 #[cfg_attr(target_os = "windows", allow(dead_code))]
 pub(crate) const LEAN_RULES: &str = r#"[{"trigger":{"url-filter":".*","resource-type":["image","font","media"]},"action":{"type":"block"}}]"#;
 
-/// Document-start shim that cancels every trusted `dragstart`, on every
-/// backend.
+/// Document-start shim for native input, in every frame on every
+/// backend: the HTML5 drag a native pointer drag starts, and the keyup
+/// and mouseup counts input waits on (see the file).
 ///
-/// Synthesized mouse input over anything draggable (a link, an image,
-/// `draggable="true"`, selected text) can make the engine start a real
-/// system drag. On macOS that shows a drag window and waits for a
-/// hardware mouse-up that never comes, wedging the daemon; on Linux
-/// GTK's drag began after `vs drag` had released, then took the next
-/// release on the display, another page's click. A cancelled
-/// `dragstart` is the one point every engine honours before starting
-/// that drag. Nobody uses these views by hand, so every trusted drag
-/// came from vs. Pages still see the `dragstart`, and `vs drag`
-/// delivers the HTML5 chain afterwards as untrusted events, which this
-/// leaves alone. See also `headless_webview.rs`, the macOS backstop if
-/// a drag starts anyway.
-pub(crate) const NO_NATIVE_DRAG_JS: &str = r"
-window.addEventListener('dragstart', function (e) {
-  if (e.isTrusted) e.preventDefault();
-}, true);
-";
+/// It cancels every trusted `dragstart` for the engine while the page
+/// still sees it uncancelled. Synthesized mouse input over anything
+/// draggable (a link, an image, `draggable="true"`, selected text) can
+/// make the engine start a real system drag. On macOS that shows a drag
+/// window and waits for a hardware mouse-up that never comes, wedging
+/// the daemon; on Linux GTK's drag began after `vs drag` had released,
+/// then took the next release on the display, another page's click. A
+/// cancelled `dragstart` is the one point every engine honours before
+/// starting that drag. The shim then runs the drag itself from the
+/// native moves and release. See also `headless_webview.rs`, the macOS
+/// backstop if a drag starts anyway.
+pub(crate) const INPUT_SHIM_JS: &str = include_str!("../input_shim.js");
 
 /// JS that snapshots only localStorage + sessionStorage. The cookie
 /// portion is handled by the host-side cookie store API (which sees

@@ -11,7 +11,10 @@ use webview2_com::Microsoft::Web::WebView2::Win32::{
 };
 use windows::Win32::Foundation::POINT;
 
-use crate::engine::{EngineError, EngineResult};
+use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2;
+
+use super::script::{cdp_mouse, execute_script};
+use crate::engine::{EngineError, EngineResult, Modifiers, MouseButton};
 
 #[allow(clippy::cast_possible_truncation)]
 pub(super) fn point_at(p: vs_humanize::Point) -> POINT {
@@ -109,16 +112,81 @@ pub(super) fn wv2_press_release(
 /// so the page sees a press, not a click.
 const DRAG_PRESS_SETTLE: Duration = Duration::from_millis(15);
 
-/// Press the left button at `at`, run `move_while_held` from there, and
-/// release where it lands.
-pub(super) fn wv2_drag(
-    comp: &ICoreWebView2CompositionController,
-    at: vs_humanize::Point,
-    move_while_held: impl FnOnce(vs_humanize::Point) -> EngineResult<vs_humanize::Point>,
+/// Drag with the left button from `start` to `end` along
+/// [`drag_steps`], `modifiers` held throughout, as DevTools mouse events
+/// (trusted, and they carry Alt and Meta, which `SendMouseInput` lacks).
+///
+/// [`drag_steps`]: crate::backend::common::drag_steps
+pub(super) fn cdp_drag(
+    web_view: &ICoreWebView2,
+    start: vs_humanize::Point,
+    end: vs_humanize::Point,
+    mode: vs_humanize::InputMode,
+    seed: u64,
+    modifiers: Modifiers,
 ) -> EngineResult<vs_humanize::Point> {
-    wv2_send_mouse(comp, COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_DOWN, at)?;
+    let left = Some(MouseButton::Left);
+    cdp_mouse(web_view, "mousePressed", start, left, modifiers)?;
     std::thread::sleep(DRAG_PRESS_SETTLE);
-    let landed = move_while_held(at)?;
-    wv2_send_mouse(comp, COREWEBVIEW2_MOUSE_EVENT_KIND_LEFT_BUTTON_UP, landed)?;
-    Ok(landed)
+    for step in crate::backend::common::drag_steps(start, end, mode, seed) {
+        cdp_mouse(web_view, "mouseMoved", step.point, left, modifiers)?;
+        std::thread::sleep(Duration::from_millis(step.wait_ms));
+    }
+    cdp_mouse(web_view, "mouseReleased", end, left, modifiers)?;
+    Ok(end)
+}
+
+/// Move from `start` to `end` along the humanized path with `held`
+/// pressed (by `vs_mouse_down`), as DevTools drag moves.
+pub(super) fn cdp_move_held(
+    web_view: &ICoreWebView2,
+    start: vs_humanize::Point,
+    end: vs_humanize::Point,
+    mode: vs_humanize::InputMode,
+    seed: u64,
+    held: (MouseButton, Modifiers),
+) -> EngineResult<vs_humanize::Point> {
+    let path = vs_humanize::mouse_path(start, end, mode, seed);
+    let mut prev_ms: u128 = 0;
+    for step in &path {
+        if step.kind != vs_humanize::MouseStepKind::Move {
+            continue;
+        }
+        cdp_mouse(web_view, "mouseMoved", step.point, Some(held.0), held.1)?;
+        let dt = step.at.as_millis().saturating_sub(prev_ms);
+        if dt > 0 {
+            std::thread::sleep(Duration::from_millis(u64::try_from(dt).unwrap_or(0)));
+        }
+        prev_ms = step.at.as_millis();
+    }
+    cdp_mouse(web_view, "mouseMoved", end, Some(held.0), held.1)?;
+    Ok(end)
+}
+
+/// The page's input counts now (see `input_shim.js`); `None` without
+/// the shim or when the script fails.
+pub(super) fn input_counts(web_view: &ICoreWebView2) -> Option<crate::backend::common::InputCounts> {
+    execute_script(web_view, crate::backend::common::INPUT_COUNTS_JS)
+        .ok()
+        .and_then(|r| crate::backend::common::InputCounts::parse(&r))
+}
+
+/// The longest a release waits for the page to see its mouseup.
+pub(super) const RELEASE_LAND_BUDGET: Duration = Duration::from_millis(500);
+
+/// Wait for `ups` mouseups past `base` to reach the page, at most
+/// [`RELEASE_LAND_BUDGET`]. DevTools input is acknowledged before a
+/// renderer that aligns input to frames dispatches it, and a drop runs
+/// in the page's mouseup handling.
+pub(super) fn wait_released(web_view: &ICoreWebView2, base: Option<&crate::backend::common::InputCounts>) {
+    if let Some(base) = base {
+        crate::backend::common::wait_input_landed(
+            |js| execute_script(web_view, js).ok(),
+            std::thread::sleep,
+            base,
+            0,
+            1,
+            RELEASE_LAND_BUDGET,
+        );
+    }
 }

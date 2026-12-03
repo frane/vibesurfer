@@ -201,6 +201,8 @@ pub fn dispatch(daemon: &Daemon, req: &Request) -> String {
         "vs_drop" => engine_ops::handle_drop(daemon, req),
         "vs_debug_crash" => engine_ops::handle_debug_crash(daemon, req),
         "vs_drag" => engine_ops::handle_cursor(daemon, req, "drag"),
+        "vs_mouse_down" => engine_ops::handle_cursor(daemon, req, "mouse_down"),
+        "vs_mouse_up" => engine_ops::handle_cursor(daemon, req, "mouse_up"),
         "vs_type" => engine_ops::handle_type(daemon, req),
         "vs_prompt_input_queue" => human_ops::handle_prompt_input_queue(daemon, req),
         "vs_prompt_form" => human_ops::handle_prompt_form(daemon, req),

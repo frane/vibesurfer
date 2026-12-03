@@ -230,9 +230,9 @@ pub(super) fn install_download_shim(web_view: &WebView) {
         &[],
         &[],
     ));
-    // No native drags (see NO_NATIVE_DRAG_JS).
+    // Native-input shim (see INPUT_SHIM_JS).
     manager.add_script(&UserScript::new(
-        crate::backend::common::NO_NATIVE_DRAG_JS,
+        crate::backend::common::INPUT_SHIM_JS,
         UserContentInjectedFrames::AllFrames,
         UserScriptInjectionTime::Start,
         &[],

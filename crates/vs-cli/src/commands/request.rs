@@ -516,15 +516,57 @@ impl Command {
                 y2,
                 token,
                 mode,
+                modifiers,
             } => {
                 let s = require_session(session_id)?;
-                Request::new("vs_drag")
+                let mut r = Request::new("vs_drag")
                     .arg(page.clone())
                     .arg(x1.to_string())
                     .arg(y1.to_string())
                     .arg(x2.to_string())
-                    .arg(y2.to_string())
-                    .flag_value("session", s)
+                    .arg(y2.to_string());
+                if let Some(m) = modifiers {
+                    r = r.flag_value("modifiers", m.clone());
+                }
+                r.flag_value("session", s)
+                    .flag_value("token", token.clone())
+                    .flag_value("mode", mode.clone())
+            }
+            Self::MouseDown {
+                page,
+                x,
+                y,
+                token,
+                mode,
+                button,
+                modifiers,
+            }
+            | Self::MouseUp {
+                page,
+                x,
+                y,
+                token,
+                mode,
+                button,
+                modifiers,
+            } => {
+                let s = require_session(session_id)?;
+                let name = if matches!(self, Self::MouseDown { .. }) {
+                    "vs_mouse_down"
+                } else {
+                    "vs_mouse_up"
+                };
+                let mut r = Request::new(name)
+                    .arg(page.clone())
+                    .arg(x.to_string())
+                    .arg(y.to_string());
+                if let Some(b) = button {
+                    r = r.flag_value("button", b.clone());
+                }
+                if let Some(m) = modifiers {
+                    r = r.flag_value("modifiers", m.clone());
+                }
+                r.flag_value("session", s)
                     .flag_value("token", token.clone())
                     .flag_value("mode", mode.clone())
             }

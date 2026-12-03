@@ -17,26 +17,12 @@ pub(super) fn click_with(
     dispatcher: &dyn crate::backend::wpe_input::InputDispatcher,
     opts: crate::engine::ClickOpts,
 ) -> EngineResult<()> {
-    use crate::backend::wpe_input::{Button, InputEvent};
-    use crate::engine::MouseButton;
-    // Shift_L, Control_L, Alt_L, Super_L.
-    let held: Vec<u32> = [
-        (opts.modifiers.shift, 0xffe1),
-        (opts.modifiers.ctrl, 0xffe3),
-        (opts.modifiers.alt, 0xffe9),
-        (opts.modifiers.meta, 0xffeb),
-    ]
-    .into_iter()
-    .filter_map(|(on, k)| on.then_some(k))
-    .collect();
+    use crate::backend::wpe_input::InputEvent;
+    let held = held_keys(opts.modifiers);
     for &k in &held {
         dispatcher.modifier(k, true)?;
     }
-    let button = match opts.button {
-        MouseButton::Left => Button::Left,
-        MouseButton::Right => Button::Right,
-        MouseButton::Middle => Button::Middle,
-    };
+    let button = button_of(opts.button);
     for _ in 0..opts.count.max(1) {
         dispatcher.dispatch(InputEvent::Press(button))?;
         dispatcher.dispatch(InputEvent::Release(button))?;
@@ -46,6 +32,149 @@ pub(super) fn click_with(
     }
     dispatcher.flush()
 }
+
+/// The keysyms of held modifiers: Shift_L, Control_L, Alt_L, Super_L.
+fn held_keys(m: crate::engine::Modifiers) -> Vec<u32> {
+    [
+        (m.shift, 0xffe1),
+        (m.ctrl, 0xffe3),
+        (m.alt, 0xffe9),
+        (m.meta, 0xffeb),
+    ]
+    .into_iter()
+    .filter_map(|(on, k)| on.then_some(k))
+    .collect()
+}
+
+fn button_of(b: crate::engine::MouseButton) -> crate::backend::wpe_input::Button {
+    use crate::backend::wpe_input::Button;
+    use crate::engine::MouseButton;
+    match b {
+        MouseButton::Left => Button::Left,
+        MouseButton::Right => Button::Right,
+        MouseButton::Middle => Button::Middle,
+    }
+}
+
+/// Press (`down`) or release `button` at the pointer, with `modifiers`
+/// held around it: `vs_mouse_down` / `vs_mouse_up`. The X server keeps
+/// the button held in between, so moves are drags.
+pub(super) fn press_button(
+    dispatcher: &dyn crate::backend::wpe_input::InputDispatcher,
+    button: crate::engine::MouseButton,
+    modifiers: crate::engine::Modifiers,
+    down: bool,
+) -> EngineResult<()> {
+    use crate::backend::wpe_input::InputEvent;
+    let held = held_keys(modifiers);
+    for &k in &held {
+        dispatcher.modifier(k, true)?;
+    }
+    let b = button_of(button);
+    dispatcher.dispatch(if down {
+        InputEvent::Press(b)
+    } else {
+        InputEvent::Release(b)
+    })?;
+    for &k in held.iter().rev() {
+        dispatcher.modifier(k, false)?;
+    }
+    dispatcher.flush()
+}
+
+/// Drag with the left button from `start` (the pointer is there) to
+/// `end` along [`drag_steps`], `modifiers` held throughout. Each move is
+/// handed to WebKit before the next, so GTK does not fold the moves of a
+/// frame into one and the page sees each.
+///
+/// [`drag_steps`]: crate::backend::common::drag_steps
+#[allow(clippy::too_many_arguments)]
+pub(super) fn drag_with(
+    dispatcher: &dyn crate::backend::wpe_input::InputDispatcher,
+    window: &gtk::Window,
+    start: vs_humanize::Point,
+    end: vs_humanize::Point,
+    origin: (f64, f64),
+    mode: vs_humanize::InputMode,
+    seed: u64,
+    modifiers: crate::engine::Modifiers,
+) -> EngineResult<vs_humanize::Point> {
+    use crate::backend::wpe_input::{Button, InputEvent, ScreenPoint};
+    let held = held_keys(modifiers);
+    let pump = |ms| {
+        let _ = run_loop_until(|| false, Duration::from_millis(ms));
+    };
+    for &k in &held {
+        dispatcher.modifier(k, true)?;
+    }
+    dispatcher.dispatch(InputEvent::Press(Button::Left))?;
+    deliver_input(dispatcher, window);
+    pump(15);
+    for step in crate::backend::common::drag_steps(start, end, mode, seed) {
+        #[allow(clippy::cast_possible_truncation)]
+        dispatcher.dispatch(InputEvent::Move(ScreenPoint {
+            x: (origin.0 + step.point.x).round() as i32,
+            y: (origin.1 + step.point.y).round() as i32,
+        }))?;
+        deliver_input(dispatcher, window);
+        pump(step.wait_ms);
+    }
+    dispatcher.dispatch(InputEvent::Release(Button::Left))?;
+    for &k in held.iter().rev() {
+        dispatcher.modifier(k, false)?;
+    }
+    dispatcher.flush()?;
+    Ok(end)
+}
+
+/// The page's input counts now (see `input_shim.js`); `None` without
+/// the shim or when the eval fails.
+pub(super) fn input_counts(web_view: &webkit6::WebView) -> Option<crate::backend::common::InputCounts> {
+    input_counts_with(web_view, crate::backend::common::INPUT_COUNTS_JS)
+}
+
+/// [`input_counts`] with another counts script (`KEY_COUNTS_JS`).
+pub(super) fn input_counts_with(
+    web_view: &webkit6::WebView,
+    js: &str,
+) -> Option<crate::backend::common::InputCounts> {
+    super::host::eval_js_string(web_view, js, Duration::from_secs(1))
+        .ok()
+        .and_then(|r| crate::backend::common::InputCounts::parse(&r))
+}
+
+/// Wait for `keys` keyups and `ups` mouseups past `base` to reach the
+/// page, at most `budget`; without a base (no shim), turn the main loop
+/// for `fallback` instead.
+pub(super) fn wait_landed(
+    web_view: &webkit6::WebView,
+    base: Option<&crate::backend::common::InputCounts>,
+    keys: u64,
+    ups: u64,
+    budget: Duration,
+    fallback: Duration,
+) {
+    match base {
+        Some(base) => {
+            crate::backend::common::wait_input_landed(
+                |js| super::host::eval_js_string(web_view, js, Duration::from_secs(1)).ok(),
+                |d| {
+                    let _ = run_loop_until(|| false, d);
+                },
+                base,
+                keys,
+                ups,
+                budget,
+            );
+        }
+        None => {
+            let _ = run_loop_until(|| false, fallback);
+        }
+    }
+}
+
+/// The longest a release waits for the page to see its mouseup.
+pub(super) const RELEASE_LAND_BUDGET: Duration = Duration::from_millis(500);
 
 /// The X window title of a page's host window. XTest input goes by
 /// screen position, so the input path finds a page's window by this
@@ -194,24 +323,6 @@ pub(super) fn cursor_press_release(
     Ok(())
 }
 
-/// How long the left button is held at a drag's start before the move,
-/// so the page sees a press, not a click.
-const DRAG_PRESS_SETTLE: Duration = Duration::from_millis(15);
-
-/// Press the left button, run `move_while_held`, release, and flush.
-pub(super) fn drag_from(
-    dispatcher: &dyn crate::backend::wpe_input::InputDispatcher,
-    move_while_held: impl FnOnce() -> EngineResult<vs_humanize::Point>,
-) -> EngineResult<vs_humanize::Point> {
-    use crate::backend::wpe_input::{Button, InputEvent};
-    dispatcher.dispatch(InputEvent::Press(Button::Left))?;
-    std::thread::sleep(DRAG_PRESS_SETTLE);
-    let landed = move_while_held()?;
-    dispatcher.dispatch(InputEvent::Release(Button::Left))?;
-    dispatcher.flush()?;
-    Ok(landed)
-}
-
 /// Turn the wheel by `(dx, dy)` at the pointer. Under XTest that is one
 /// click WebKit's handler takes as the exact turn (see `wpe_wheel`),
 /// with the XTest step as the fallback when that hook is not in place;
@@ -245,20 +356,18 @@ pub(super) fn wheel(
     Ok(())
 }
 
-/// How long the last key gets to become `beforeinput`/`input` before
-/// the caller reads the page back.
-const TYPING_SETTLE: Duration = Duration::from_millis(150);
-
 /// Type `text` into whatever holds keyboard focus, as real key events
 /// through the core keyboard, with the pointer first put back where the
 /// caller left it over page `page` (`cursor`, page coordinates; `tile`,
-/// the page window's home on the screen).
+/// the page window's home on the screen). `landed(n)` returns once the
+/// page has its `n` keys.
 pub(super) fn type_keys(
     page: PageHandle,
     cursor: vs_humanize::Point,
     tile: (f64, f64),
     text: &str,
     mode: crate::engine::InputMode,
+    landed: &dyn Fn(u64),
 ) -> EngineResult<()> {
     let dispatcher = crate::backend::wpe_input::dispatcher()?;
     let origin = input_origin(dispatcher, page, tile);
@@ -306,7 +415,7 @@ pub(super) fn type_keys(
     typed?;
     restored?;
 
-    let _ = run_loop_until(|| false, TYPING_SETTLE);
+    landed(u64::try_from(text.chars().count()).unwrap_or(u64::MAX));
     // The core pointer must not stay over this page (or end up over
     // the next one placed here) once typing is done.
     if let Some(size) = dispatcher.screen_size() {

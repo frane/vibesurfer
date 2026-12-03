@@ -95,6 +95,9 @@ struct W2Page {
     /// after every `cursor_op` so the next humanized lead-in starts
     /// where the previous one ended. Defaults to (0, 0) on `open`.
     last_mouse: std::cell::Cell<vs_humanize::Point>,
+    /// The button `vs_mouse_down` left pressed, and the keys it held:
+    /// moves until the release go as DevTools drags with them.
+    held: std::cell::Cell<Option<(crate::engine::MouseButton, crate::engine::Modifiers)>>,
     /// URL of a new-window navigation (`target="_blank"`,
     /// `window.open()`) the page asked for and we have not loaded yet.
     /// Set by the `NewWindowRequested` handler installed in `open`.

@@ -158,6 +158,9 @@ fn data_object(data: &DropData) -> EngineResult<IDataObject> {
             _ => {}
         }
     }
+    if crate::backend::drop_shim::needs_carrier(data) {
+        set(&obj, CF_UNICODETEXT.0, &[0, 0])?;
+    }
     Ok(obj)
 }
 
