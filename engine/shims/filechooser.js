@@ -10,10 +10,12 @@
   var emit = function (e) { if (ts.ev.length < 2000) ts.ev.push(e); };
   var isFile = function (el) { return el && el.tagName === 'INPUT' && String(el.type).toLowerCase() === 'file' && !el.disabled; };
   var report = function (el) { var id = ++seq; ts.fcEls[id] = el; emit({ t: 'filechooser', id: id, multiple: !!el.multiple }); };
+  // Only the input's own click: a click on its label is left alone, so
+  // the label's activation clicks the input, page listeners on both see
+  // their click, and the chooser is caught here.
   document.addEventListener('click', function (e) {
     if (!ts.fc) return;
     var el = e.target;
-    if (el && el.tagName === 'LABEL' && el.control) el = el.control;
     if (!isFile(el)) return;
     e.preventDefault();
     report(el);
