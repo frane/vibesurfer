@@ -57,14 +57,8 @@ fn main() -> std::process::ExitCode {
         return std::process::ExitCode::SUCCESS;
     }
 
-    // A client whose reader goes away (`vs view P | head`) exits quietly,
-    // as Unix tools do, instead of panicking on the broken pipe. Rust
-    // ignores SIGPIPE by default; the daemon above keeps that, since a
-    // client hanging up mid-reply must not take it down.
-    #[cfg(unix)]
-    unsafe {
-        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-    }
+    // Client commands only; the daemon above keeps ignoring SIGPIPE.
+    vs_cli::exit_quietly_on_closed_pipe();
 
     if matches!(cli.command, Command::Socket) {
         let socket = cli.socket.clone().unwrap_or_else(|| {

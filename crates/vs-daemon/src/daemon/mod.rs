@@ -245,7 +245,7 @@ impl Daemon {
     {
         let started = Instant::now();
         let call = self.trace_before(&ctx);
-        let result = f(&mut ctx);
+        let result = f(&mut ctx).map_err(|e| self.page_elsewhere(e, &ctx.session_id));
         let error_code = result.as_ref().err().map(|e| e.wire().0.to_string());
         self.trace_after(
             call,
@@ -314,6 +314,19 @@ impl Daemon {
     /// if the (globally-unique) page id lives in a different session, else
     /// `UnknownPage`. Turns the misleading `NOT_FOUND page=P` into a
     /// signal the caller can act on (switch sessions).
+    /// A page reported unknown in the addressed session but open in
+    /// another one is `WRONG_SESSION`, naming its session, whichever
+    /// primitive looked it up. Callers that named no session follow it.
+    fn page_elsewhere(&self, e: DaemonError, addressed: &str) -> DaemonError {
+        match e {
+            DaemonError::UnknownPage(page) => {
+                let sessions = self.inner.sessions.lock().expect("poisoned");
+                Self::missing_page(&sessions, addressed, &page)
+            }
+            other => other,
+        }
+    }
+
     fn missing_page(
         sessions: &HashMap<String, SessionState>,
         addressed: &str,

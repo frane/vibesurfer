@@ -21,6 +21,17 @@ pub mod spawn;
 
 pub use client::{Client, Response};
 
+/// Let a closed stdout end the process quietly, as Unix tools do
+/// (`vs view P | head`). Rust ignores SIGPIPE, so a write to a closed
+/// pipe panicked. For client commands only: the daemon must keep
+/// ignoring it, since a client hanging up mid-reply must not take it down.
+pub fn exit_quietly_on_closed_pipe() {
+    #[cfg(unix)]
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
 /// Returns the crate version (matches the workspace version).
 #[must_use]
 pub fn version() -> &'static str {
