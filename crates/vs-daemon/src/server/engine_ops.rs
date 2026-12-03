@@ -433,7 +433,8 @@ pub(super) fn handle_cursor(daemon: &Daemon, req: &Request, kind: &str) -> Strin
             );
         };
     }
-    match daemon.cursor_op(&session_id, &page_id, op, mode) {
+    // An agent's click may follow a link: answer with the page it led to.
+    match daemon.cursor_op(&session_id, &page_id, op, mode, kind == "click_at") {
         Ok((token, form)) => {
             let head = vs_protocol::ResponseHead::ok(token).encode();
             let body = match form {

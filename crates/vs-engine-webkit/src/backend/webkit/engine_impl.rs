@@ -181,6 +181,21 @@ impl Engine for WkBackend {
         Ok(())
     }
 
+    fn settle_navigation(
+        &mut self,
+        page: PageHandle,
+        grace: Duration,
+        budget: Duration,
+    ) -> EngineResult<()> {
+        let web_view = self.page_mut(page)?.web_view.clone();
+        let w = web_view.clone();
+        if !run_loop_until(move || unsafe { w.isLoading() }, grace) {
+            return Ok(());
+        }
+        run_loop_until(move || !unsafe { web_view.isLoading() }, budget);
+        Ok(())
+    }
+
     fn block_resources(&mut self, page: PageHandle) -> EngineResult<()> {
         if self.lean_rules.is_none() {
             self.lean_rules = Some(super::lean::compile(self.mtm)?);

@@ -29,6 +29,7 @@ mod host;
 mod input;
 mod launch;
 mod lean;
+mod nav_watch;
 mod navigation;
 mod script;
 #[cfg(test)]
@@ -191,6 +192,8 @@ pub struct Webview2Backend {
     /// proxy), created once and shared by their pages (see
     /// `launch::Webview2Backend::launch`).
     environments: HashMap<Option<String>, ICoreWebView2Environment>,
+    /// Navigation watches armed before input, by page (see `nav_watch`).
+    nav_watches: HashMap<PageHandle, nav_watch::NavWatch>,
 }
 
 impl Default for Webview2Backend {
@@ -289,6 +292,7 @@ impl Webview2Backend {
             popups: Popups::default(),
             captures_dir: None,
             environments: HashMap::new(),
+            nav_watches: HashMap::new(),
         }
     }
 

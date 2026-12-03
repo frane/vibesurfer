@@ -132,7 +132,7 @@ impl Daemon {
             let (x, y) = point_of(&reply).ok_or_else(|| {
                 DaemonError::Other(anyhow::anyhow!("vs_locate: clickPoint gave no point"))
             })?;
-            let view = self.cursor_op(session_id, page_id, click.op_at(x, y), click.mode)?;
+            let view = self.cursor_op(session_id, page_id, click.op_at(x, y), click.mode, false)?;
             clicks += 1;
             // Focus moves as after a real press; a failure here is the
             // page navigating away, which the click itself caused.

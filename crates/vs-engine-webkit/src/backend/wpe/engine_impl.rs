@@ -188,6 +188,21 @@ impl Engine for WpeBackend {
         wait_for_load(&web_view, "load_html")
     }
 
+    fn settle_navigation(
+        &mut self,
+        page: PageHandle,
+        grace: Duration,
+        budget: Duration,
+    ) -> EngineResult<()> {
+        let web_view = self.page_mut(page)?.web_view.clone();
+        let w = web_view.clone();
+        if !super::run_loop_until(move || w.is_loading(), grace) {
+            return Ok(());
+        }
+        super::run_loop_until(move || !web_view.is_loading(), budget);
+        Ok(())
+    }
+
     fn block_resources(&mut self, page: PageHandle) -> EngineResult<()> {
         let filter = self.lean_filter()?;
         let manager = self

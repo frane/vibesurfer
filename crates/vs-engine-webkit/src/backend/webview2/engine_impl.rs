@@ -67,6 +67,30 @@ impl Engine for Webview2Backend {
         Ok(())
     }
 
+    fn arm_navigation_watch(&mut self, page: PageHandle) -> EngineResult<()> {
+        let web_view = self.page_mut(page)?.web_view.clone();
+        let watch = super::nav_watch::arm(&web_view)?;
+        if let Some(old) = self.nav_watches.insert(page, watch) {
+            // An earlier watch never settled: unsubscribe it now.
+            super::nav_watch::settle(&web_view, &old, Duration::ZERO, Duration::ZERO);
+        }
+        Ok(())
+    }
+
+    fn settle_navigation(
+        &mut self,
+        page: PageHandle,
+        grace: Duration,
+        budget: Duration,
+    ) -> EngineResult<()> {
+        let Some(watch) = self.nav_watches.remove(&page) else {
+            return Ok(());
+        };
+        let web_view = self.page_mut(page)?.web_view.clone();
+        super::nav_watch::settle(&web_view, &watch, grace, budget);
+        Ok(())
+    }
+
     fn block_resources(&mut self, page: PageHandle) -> EngineResult<()> {
         let web_view = self.page_mut(page)?.web_view.clone();
         super::lean::block_resources(&web_view)

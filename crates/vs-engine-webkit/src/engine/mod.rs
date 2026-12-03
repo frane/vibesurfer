@@ -417,6 +417,25 @@ pub trait Engine {
         ))
     }
 
+    /// Start noticing navigations of `page`, before input that may start
+    /// one. Paired with [`Self::settle_navigation`].
+    fn arm_navigation_watch(&mut self, _page: PageHandle) -> EngineResult<()> {
+        Ok(())
+    }
+
+    /// After input: when a navigation of `page` starts within `grace`,
+    /// wait up to `budget` for it to finish, so the next read sees the
+    /// new document. A click on a link used to return before the
+    /// navigation began, and the view after it still showed the old page.
+    fn settle_navigation(
+        &mut self,
+        _page: PageHandle,
+        _grace: Duration,
+        _budget: Duration,
+    ) -> EngineResult<()> {
+        Ok(())
+    }
+
     /// Capabilities the daemon should advertise for this engine.
     fn capabilities(&self) -> EngineCapabilities;
 }

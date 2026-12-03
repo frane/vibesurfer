@@ -396,6 +396,34 @@ fn cell_capture_reports_css_scale() {
     }
 }
 
+// A ref click on a link answers with the page it led to: the view right
+// after shows the new document, with no wait in between. It used to
+// return before the navigation began, so that view still had the old one.
+#[test]
+fn cell_act_click_on_link_returns_new_page() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        let (_s, page, _t) = open_fixture(&ctx, "/static.html");
+        let r = ctx.vs(&["view", &page, "--full"]);
+        let body = body_rest(&r);
+        let link = ref_for(&body, "lnk", "Login");
+        let r = ctx.vs(&[
+            "act",
+            &page,
+            &link.to_string(),
+            "click",
+            &format!("--token={}", token_of(&r)),
+        ]);
+        assert_ok("act click", &r);
+        let r = ctx.vs(&["view", &page, "--full"]);
+        assert!(
+            r.stdout.contains("form fixture"),
+            "the view after the click is not the linked page:\n{}",
+            r.stdout
+        );
+    }
+}
+
 // A lean session's pages load no images; a normal session's do. The
 // image comes from the fixture server, so only the block can fail it.
 #[test]

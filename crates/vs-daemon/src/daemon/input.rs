@@ -12,6 +12,7 @@ impl Daemon {
         page_id: &str,
         op: vs_engine_webkit::engine::CursorOp,
         mode: vs_engine_webkit::engine::InputMode,
+        settle_navigation: bool,
     ) -> Result<(vs_protocol::StateToken, crate::page_state::ViewForm)> {
         let ctx = AuditCtx::new("vs_cursor_op", session_id)
             .with_page(page_id)
@@ -25,7 +26,11 @@ impl Daemon {
         self.audit_call(ctx, |ctx| {
             self.require_session(session_id)?;
             let handle = self.engine_handle_for(session_id, page_id)?;
-            self.inner.engine.cursor_op(handle, op, mode)?;
+            if settle_navigation {
+                self.inner.engine.cursor_op_settled(handle, op, mode)?;
+            } else {
+                self.inner.engine.cursor_op(handle, op, mode)?;
+            }
             let tree = self.inner.engine.snapshot(handle)?;
             let (token, form) = {
                 let mut sessions = self.inner.sessions.lock().expect("poisoned");

@@ -27,6 +27,16 @@ use crate::engine::{
     Viewport, WaitCondition,
 };
 
+/// How long after input a navigation may take to start and still be
+/// waited for. With navigation policy decided in a few ms, a link's
+/// navigation starts well inside this; a click that does not navigate
+/// pays it once.
+const NAV_GRACE: Duration = Duration::from_millis(150);
+
+/// How long a navigation input started is waited for before the reply
+/// goes out with whatever has committed.
+const NAV_SETTLE: Duration = Duration::from_secs(5);
+
 /// An engine call that returned before its result was ready. Polled on
 /// the engine thread between jobs; returns true once it has replied.
 type Waiter = Box<dyn FnMut(&mut dyn Engine) -> bool>;
@@ -342,9 +352,35 @@ impl EngineRuntime {
         action: Action,
         mode: crate::engine::InputMode,
     ) -> EngineResult<Tree> {
+        // A click, a key (Enter) or a submit may navigate: wait for it so
+        // the snapshot is of the new document, not the one it is leaving.
+        let navigates = matches!(action, Action::Click | Action::Key { .. } | Action::Submit);
         self.dispatch(move |e| {
+            if navigates {
+                e.arm_navigation_watch(page)?;
+            }
             e.act(page, target, action, mode)?;
+            if navigates {
+                let _ = e.settle_navigation(page, NAV_GRACE, NAV_SETTLE);
+            }
             e.snapshot(page)
+        })
+    }
+
+    /// [`Self::cursor_op`], then wait for a navigation the click started
+    /// (see [`Engine::settle_navigation`]). For agent clicks; test
+    /// clients track navigation themselves.
+    pub fn cursor_op_settled(
+        &self,
+        page: PageHandle,
+        op: crate::engine::CursorOp,
+        mode: crate::engine::InputMode,
+    ) -> EngineResult<()> {
+        self.dispatch(move |e| {
+            e.arm_navigation_watch(page)?;
+            e.cursor_op(page, op, mode)?;
+            let _ = e.settle_navigation(page, NAV_GRACE, NAV_SETTLE);
+            Ok(())
         })
     }
 
