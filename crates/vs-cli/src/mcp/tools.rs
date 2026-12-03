@@ -54,6 +54,8 @@ pub fn canonical(name: &str, args: &Value) -> Result<(String, Value)> {
             "hover" => "vs_hover_at",
             "wheel" => "vs_wheel",
             "drop" => "vs_drop",
+            "down" => "vs_mouse_down",
+            "up" => "vs_mouse_up",
             "drag" => {
                 a["x1"] = args.get("x").cloned().unwrap_or(Value::Null);
                 a["y1"] = args.get("y").cloned().unwrap_or(Value::Null);
@@ -346,6 +348,25 @@ pub fn build_cli(name: &str, args: &Value) -> Result<(Cli, CallOpts)> {
             y2: req_f64(args, "y2")?,
             token: req_str(args, "token")?,
             mode: opt_str(args, "mode").unwrap_or_else(|| "human".into()),
+            modifiers: opt_str(args, "modifiers"),
+        },
+        "vs_mouse_down" => Command::MouseDown {
+            page: req_str(args, "page")?,
+            x: req_f64(args, "x")?,
+            y: req_f64(args, "y")?,
+            token: req_str(args, "token")?,
+            mode: opt_str(args, "mode").unwrap_or_else(|| "human".into()),
+            button: opt_str(args, "button"),
+            modifiers: opt_str(args, "modifiers"),
+        },
+        "vs_mouse_up" => Command::MouseUp {
+            page: req_str(args, "page")?,
+            x: req_f64(args, "x")?,
+            y: req_f64(args, "y")?,
+            token: req_str(args, "token")?,
+            mode: opt_str(args, "mode").unwrap_or_else(|| "human".into()),
+            button: opt_str(args, "button"),
+            modifiers: opt_str(args, "modifiers"),
         },
         "vs_prompt_input" => Command::PromptInputQueue {
             // MCP route: enqueues a pending entry, blocks until the
@@ -628,6 +649,8 @@ mod tests {
             ("drag", "vs_pointer"),
             ("wheel", "vs_pointer"),
             ("drop", "vs_pointer"),
+            ("mouse-down", "vs_pointer"),
+            ("mouse-up", "vs_pointer"),
             ("prompt-input", "vs_prompt"),
             ("prompt-form", "vs_prompt"),
             ("prompt-form-wait", "vs_prompt"),
@@ -705,13 +728,36 @@ mod tests {
             ),
             Command::ClickAt { .. }
         ));
-        let Command::Drag { x1, y1, x2, y2, .. } = cmd(
+        let Command::Drag {
+            x1,
+            y1,
+            x2,
+            y2,
+            modifiers,
+            ..
+        } = cmd(
             "vs_pointer",
-            json!({"op": "drag", "page": "p", "x": 1, "y": 2, "x2": 3, "y2": 4, "token": "t"}),
-        ) else {
+            json!({"op": "drag", "page": "p", "x": 1, "y": 2, "x2": 3, "y2": 4, "token": "t", "modifiers": "shift"}),
+        )
+        else {
             panic!("not a drag");
         };
         assert_eq!((x1, y1, x2, y2), (1.0, 2.0, 3.0, 4.0));
+        assert_eq!(modifiers.as_deref(), Some("shift"));
+        let Command::MouseDown { button, .. } = cmd(
+            "vs_pointer",
+            json!({"op": "down", "page": "p", "x": 1, "y": 2, "token": "t", "button": "right"}),
+        ) else {
+            panic!("not a press");
+        };
+        assert_eq!(button.as_deref(), Some("right"));
+        assert!(matches!(
+            cmd(
+                "vs_pointer",
+                json!({"op": "up", "page": "p", "x": 1, "y": 2, "token": "t"})
+            ),
+            Command::MouseUp { .. }
+        ));
         assert!(matches!(
             cmd("vs_open", json!({"url": "u", "page": "p"})),
             Command::Goto { .. }

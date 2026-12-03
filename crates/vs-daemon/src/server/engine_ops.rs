@@ -305,20 +305,31 @@ pub(super) fn handle_type(daemon: &Daemon, req: &Request) -> String {
         Err(e) => format_daemon_error(&e),
     }
 }
+/// `--button left|right|middle` (default left) of `vs_{kind}`.
+fn button(req: &Request, kind: &str) -> Result<vs_engine_webkit::MouseButton, String> {
+    use vs_engine_webkit::MouseButton;
+    match flag_value(req, "button").as_deref() {
+        None | Some("left") => Ok(MouseButton::Left),
+        Some("right") => Ok(MouseButton::Right),
+        Some("middle") => Ok(MouseButton::Middle),
+        Some(b) => Err(format!("vs_{kind}: bad --button={b:?} (left|right|middle)")),
+    }
+}
+
+/// `--modifiers shift,ctrl,alt,meta` (default none) of `vs_{kind}`.
+fn modifiers(req: &Request, kind: &str) -> Result<vs_engine_webkit::Modifiers, String> {
+    match flag_value(req, "modifiers") {
+        None => Ok(vs_engine_webkit::Modifiers::default()),
+        Some(m) => vs_engine_webkit::Modifiers::parse(&m)
+            .ok_or_else(|| format!("vs_{kind}: bad --modifiers={m:?} (shift,ctrl,alt,meta)")),
+    }
+}
+
 /// `--button left|right|middle`, `--count 1..3`, `--modifiers
 /// shift,ctrl,alt,meta` on `vs_click_at`; `None` for a plain click.
 fn click_opts(req: &Request) -> Result<Option<vs_engine_webkit::ClickOpts>, String> {
-    use vs_engine_webkit::{ClickOpts, Modifiers, MouseButton};
-    let button = match flag_value(req, "button").as_deref() {
-        None | Some("left") => MouseButton::Left,
-        Some("right") => MouseButton::Right,
-        Some("middle") => MouseButton::Middle,
-        Some(b) => {
-            return Err(format!(
-                "vs_click_at: bad --button={b:?} (left|right|middle)"
-            ))
-        }
-    };
+    use vs_engine_webkit::{ClickOpts, MouseButton};
+    let button = button(req, "click_at")?;
     let count = match flag_value(req, "count") {
         None => 1,
         Some(c) => c
@@ -327,11 +338,7 @@ fn click_opts(req: &Request) -> Result<Option<vs_engine_webkit::ClickOpts>, Stri
             .filter(|n| (1..=3).contains(n))
             .ok_or_else(|| format!("vs_click_at: bad --count={c:?} (1..3)"))?,
     };
-    let modifiers = match flag_value(req, "modifiers") {
-        None => Modifiers::default(),
-        Some(m) => Modifiers::parse(&m)
-            .ok_or_else(|| format!("vs_click_at: bad --modifiers={m:?} (shift,ctrl,alt,meta)"))?,
-    };
+    let modifiers = modifiers(req, "click_at")?;
     if button == MouseButton::Left && count == 1 && !modifiers.any() {
         return Ok(None);
     }
@@ -340,6 +347,63 @@ fn click_opts(req: &Request) -> Result<Option<vs_engine_webkit::ClickOpts>, Stri
         count,
         modifiers,
     }))
+}
+
+/// The cursor op a `vs_{kind}` request asks for, from its positional
+/// coordinates (after the page id) and flags.
+fn cursor_op_of(req: &Request, kind: &str) -> Result<vs_engine_webkit::engine::CursorOp, String> {
+    use vs_engine_webkit::engine::CursorOp;
+    let num = |idx: usize, name: &str| -> Result<f64, String> {
+        let s = req
+            .args
+            .get(idx)
+            .ok_or_else(|| format!("vs_{kind}: missing {name}"))?;
+        s.parse::<f64>()
+            .map_err(|_| format!("vs_{kind}: bad {name}={s:?}"))
+    };
+    Ok(match kind {
+        "move_to" => CursorOp::MoveTo {
+            x: num(1, "x")?,
+            y: num(2, "y")?,
+        },
+        "hover_at" => CursorOp::HoverAt {
+            x: num(1, "x")?,
+            y: num(2, "y")?,
+        },
+        "click_at" => {
+            let (x, y) = (num(1, "x")?, num(2, "y")?);
+            match click_opts(req)? {
+                None => CursorOp::ClickAt { x, y },
+                Some(opts) => CursorOp::Click { x, y, opts },
+            }
+        }
+        "drag" => CursorOp::Drag {
+            x1: num(1, "x1")?,
+            y1: num(2, "y1")?,
+            x2: num(3, "x2")?,
+            y2: num(4, "y2")?,
+            modifiers: modifiers(req, kind)?,
+        },
+        "mouse_down" => CursorOp::Down {
+            x: num(1, "x")?,
+            y: num(2, "y")?,
+            button: button(req, kind)?,
+            modifiers: modifiers(req, kind)?,
+        },
+        "mouse_up" => CursorOp::Up {
+            x: num(1, "x")?,
+            y: num(2, "y")?,
+            button: button(req, kind)?,
+            modifiers: modifiers(req, kind)?,
+        },
+        "wheel" => CursorOp::Wheel {
+            x: num(1, "x")?,
+            y: num(2, "y")?,
+            dx: num(3, "dx")?,
+            dy: num(4, "dy")?,
+        },
+        _ => return Err(format!("vs_{kind}: unknown kind")),
+    })
 }
 
 pub(super) fn handle_cursor(daemon: &Daemon, req: &Request, kind: &str) -> String {
@@ -353,15 +417,6 @@ pub(super) fn handle_cursor(daemon: &Daemon, req: &Request, kind: &str) -> Strin
             vec![format!("vs_{kind}: missing page id")],
         );
     };
-    let parse_f64 = |idx: usize, name: &str| -> Result<f64, String> {
-        req.args
-            .get(idx)
-            .ok_or_else(|| format!("vs_{kind}: missing {name}"))
-            .and_then(|s| {
-                s.parse::<f64>()
-                    .map_err(|_| format!("vs_{kind}: bad {name}={s:?}"))
-            })
-    };
     let mode_str = flag_value(req, "mode").unwrap_or_else(|| "human".into());
     let Some(mode) = vs_engine_webkit::engine::InputMode::parse(&mode_str) else {
         return format_error(
@@ -371,46 +426,7 @@ pub(super) fn handle_cursor(daemon: &Daemon, req: &Request, kind: &str) -> Strin
             )],
         );
     };
-    let op_result = match kind {
-        "move_to" => parse_f64(1, "x").and_then(|x| {
-            parse_f64(2, "y").map(|y| vs_engine_webkit::engine::CursorOp::MoveTo { x, y })
-        }),
-        "click_at" => parse_f64(1, "x").and_then(|x| {
-            parse_f64(2, "y").and_then(|y| match click_opts(req) {
-                Ok(None) => Ok(vs_engine_webkit::engine::CursorOp::ClickAt { x, y }),
-                Ok(Some(opts)) => Ok(vs_engine_webkit::engine::CursorOp::Click { x, y, opts }),
-                Err(e) => Err(e),
-            })
-        }),
-        "hover_at" => parse_f64(1, "x").and_then(|x| {
-            parse_f64(2, "y").map(|y| vs_engine_webkit::engine::CursorOp::HoverAt { x, y })
-        }),
-        "drag" => parse_f64(1, "x1").and_then(|x1| {
-            parse_f64(2, "y1").and_then(|y1| {
-                parse_f64(3, "x2").and_then(|x2| {
-                    parse_f64(4, "y2").map(|y2| vs_engine_webkit::engine::CursorOp::Drag {
-                        x1,
-                        y1,
-                        x2,
-                        y2,
-                    })
-                })
-            })
-        }),
-        "wheel" => parse_f64(1, "x").and_then(|x| {
-            parse_f64(2, "y").and_then(|y| {
-                parse_f64(3, "dx").and_then(|dx| {
-                    parse_f64(4, "dy").map(|dy| vs_engine_webkit::engine::CursorOp::Wheel {
-                        x,
-                        y,
-                        dx,
-                        dy,
-                    })
-                })
-            })
-        }),
-        _ => Err(format!("vs_{kind}: unknown kind")),
-    };
+    let op_result = cursor_op_of(req, kind);
     let op = match op_result {
         Ok(o) => o,
         Err(msg) => return format_error(ErrorCode::BadRequest, vec![msg]),
@@ -424,8 +440,8 @@ pub(super) fn handle_cursor(daemon: &Daemon, req: &Request, kind: &str) -> Strin
     } else {
         op
     };
-    // Token check for click_at / drag (mutating ops).
-    if matches!(kind, "click_at" | "drag") {
+    // Token check for the ops that press (mutating).
+    if matches!(kind, "click_at" | "drag" | "mouse_down" | "mouse_up") {
         let Some(_token) = flag_value(req, "token") else {
             return format_error(
                 ErrorCode::BadRequest,
@@ -434,7 +450,8 @@ pub(super) fn handle_cursor(daemon: &Daemon, req: &Request, kind: &str) -> Strin
         };
     }
     // An agent's click may follow a link: answer with the page it led to.
-    match daemon.cursor_op(&session_id, &page_id, op, mode, kind == "click_at") {
+    let settle = matches!(kind, "click_at" | "mouse_up");
+    match daemon.cursor_op(&session_id, &page_id, op, mode, settle) {
         Ok((token, form)) => {
             let head = vs_protocol::ResponseHead::ok(token).encode();
             let body = match form {

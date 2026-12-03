@@ -32,6 +32,7 @@ mod clock;
 mod download;
 mod extract;
 mod fingerprint;
+mod input;
 mod inspect;
 mod isolation;
 mod lifecycle;

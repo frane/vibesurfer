@@ -41,7 +41,7 @@ use objc2_app_kit::{NSEvent, NSEventModifierFlags, NSEventType, NSWindow};
 use objc2_foundation::NSPoint;
 use objc2_web_kit::WKWebView;
 
-use crate::engine::{EngineError, EngineResult};
+use crate::engine::{EngineError, EngineResult, Modifiers, MouseButton};
 
 use super::eval::{eval_js_string, run_loop_until};
 
@@ -173,8 +173,10 @@ pub(super) fn click_at_rect(
     let down = make_event(NSEventType::LeftMouseDown, end)?;
     let up = make_event(NSEventType::LeftMouseUp, end)?;
     let (down_ms, up_ms) = click_settle(mode);
+    set_pressed(MouseButton::Left, true);
     web_view.mouseDown(&down);
     let _ = run_loop_until(|| false, Duration::from_millis(down_ms));
+    set_pressed(MouseButton::Left, false);
     web_view.mouseUp(&up);
     super::headless_webview::end_suppressed_drag(web_view, up.locationInWindow());
     let _ = run_loop_until(|| false, Duration::from_millis(up_ms));
@@ -219,9 +221,92 @@ fn deliver_mouse_moved(web_view: &WKWebView, event: &NSEvent) {
     }
 }
 
-/// Trusted MouseMoved sequence from `start` to `end` along a Bezier
-/// path. Used by `cursor_op` (MoveTo / HoverAt) and as the drag
-/// trajectory between mouseDown and mouseUp.
+/// Hand a move to WebKit: a drag of the `held` button, or a plain move.
+fn deliver_move(web_view: &WKWebView, held: Option<MouseButton>, event: &NSEvent) {
+    match held {
+        Some(MouseButton::Left) => web_view.mouseDragged(event),
+        Some(MouseButton::Right) => web_view.rightMouseDragged(event),
+        Some(MouseButton::Middle) => web_view.otherMouseDragged(event),
+        None => deliver_mouse_moved(web_view, event),
+    }
+}
+
+/// The event type of a move with `held` pressed.
+fn move_type(held: Option<MouseButton>) -> NSEventType {
+    match held {
+        Some(MouseButton::Left) => NSEventType::LeftMouseDragged,
+        Some(MouseButton::Right) => NSEventType::RightMouseDragged,
+        Some(MouseButton::Middle) => NSEventType::OtherMouseDragged,
+        None => NSEventType::MouseMoved,
+    }
+}
+
+/// The buttons our synthesized input holds, as `+[NSEvent
+/// pressedMouseButtons]` reports them (bit 0 left, 1 right, 2 middle).
+static PRESSED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+extern "C-unwind" fn pressed_mouse_buttons(
+    _cls: *const objc2::runtime::AnyClass,
+    _sel: objc2::runtime::Sel,
+) -> usize {
+    PRESSED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
+/// Record that `button` is pressed or released.
+///
+/// WebKit fills a mouse event's `buttons` from `+[NSEvent
+/// pressedMouseButtons]`, the hardware state, so every synthesized move
+/// with a button held read `buttons == 0` and pages that check it
+/// (drawing, sliders) saw no drag. The class method answers from our
+/// own state instead; nothing else in the daemon reads real buttons.
+fn set_pressed(button: MouseButton, down: bool) {
+    static HOOK: std::sync::Once = std::sync::Once::new();
+    HOOK.call_once(|| unsafe {
+        let meta = objc2::runtime::AnyClass::metaclass(objc2::class!(NSEvent));
+        let imp: objc2::runtime::Imp = std::mem::transmute(
+            pressed_mouse_buttons
+                as extern "C-unwind" fn(*const objc2::runtime::AnyClass, objc2::runtime::Sel) -> usize,
+        );
+        objc2::ffi::class_replaceMethod(
+            std::ptr::from_ref(meta).cast_mut(),
+            objc2::sel!(pressedMouseButtons),
+            imp,
+            c"Q@:".as_ptr(),
+        );
+    });
+    let bit = match button {
+        MouseButton::Left => 1,
+        MouseButton::Right => 2,
+        MouseButton::Middle => 4,
+    };
+    if down {
+        PRESSED.fetch_or(bit, std::sync::atomic::Ordering::Relaxed);
+    } else {
+        PRESSED.fetch_and(!bit, std::sync::atomic::Ordering::Relaxed);
+    }
+}
+
+/// The `NSEvent` flags of held modifier keys.
+fn modifier_flags(m: Modifiers) -> NSEventModifierFlags {
+    let mut flags = NSEventModifierFlags::empty();
+    if m.shift {
+        flags |= NSEventModifierFlags::Shift;
+    }
+    if m.ctrl {
+        flags |= NSEventModifierFlags::Control;
+    }
+    if m.alt {
+        flags |= NSEventModifierFlags::Option;
+    }
+    if m.meta {
+        flags |= NSEventModifierFlags::Command;
+    }
+    flags
+}
+
+/// Trusted move sequence from `start` to `end` along a Bezier path,
+/// dragging when a button is `held` (pressed by `vs_mouse_down`). Used
+/// by `cursor_op` (MoveTo / HoverAt) and as the lead-in of clicks.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn move_along_path(
     web_view: &Retained<WKWebView>,
@@ -231,7 +316,7 @@ pub(super) fn move_along_path(
     end: vs_humanize::Point,
     mode: vs_humanize::InputMode,
     seed: u64,
-    button_down: bool,
+    held: Option<MouseButton>,
     rec: Option<(&super::record::RecSink, MainThreadMarker)>,
 ) -> EngineResult<vs_humanize::Point> {
     let window_number = window.windowNumber();
@@ -246,25 +331,17 @@ pub(super) fn move_along_path(
             None,
             0,
             1,
-            if button_down { 1.0 } else { 0.0 },
+            if held.is_some() { 1.0 } else { 0.0 },
         )
         .ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
     };
     let path = vs_humanize::mouse_path(start, end, mode, seed);
     let mut prev_ms: u128 = 0;
-    let move_type = if button_down {
-        NSEventType::LeftMouseDragged
-    } else {
-        NSEventType::MouseMoved
-    };
+    let move_type = move_type(held);
     for step in &path {
         if step.kind == vs_humanize::MouseStepKind::Move {
             let mv = make_event(move_type, step.point)?;
-            if button_down {
-                web_view.mouseDragged(&mv);
-            } else {
-                deliver_mouse_moved(web_view, &mv);
-            }
+            deliver_move(web_view, held, &mv);
             let now_ms = step.at.as_millis();
             let delta = now_ms.saturating_sub(prev_ms);
             if let Some((sink, mtm)) = rec {
@@ -281,11 +358,7 @@ pub(super) fn move_along_path(
     }
     // Final settling move so the cursor ends exactly at `end`.
     let final_mv = make_event(move_type, end)?;
-    if button_down {
-        web_view.mouseDragged(&final_mv);
-    } else {
-        deliver_mouse_moved(web_view, &final_mv);
-    }
+    deliver_move(web_view, held, &final_mv);
     if let Some((sink, mtm)) = rec {
         sink.frame(web_view, mtm, end.x, end.y, 0.0, 16);
     }
@@ -314,7 +387,7 @@ pub(super) fn click_at_xy(
         target,
         mode,
         seed,
-        false,
+        None,
         rec,
     )?;
     let window_number = window.windowNumber();
@@ -329,12 +402,14 @@ pub(super) fn click_at_xy(
     if let Some((sink, mtm)) = rec {
         sink.frame(web_view, mtm, target.x, target.y, 1.0, 60);
     }
+    set_pressed(MouseButton::Left, true);
     web_view.mouseDown(&down);
     let _ = run_loop_until(|| false, Duration::from_millis(down_ms));
     if let Some((sink, mtm)) = rec {
         sink.frame(web_view, mtm, target.x, target.y, 0.55, down_ms as u32);
     }
     let up = make(NSEventType::LeftMouseUp)?;
+    set_pressed(MouseButton::Left, false);
     web_view.mouseUp(&up);
     super::headless_webview::end_suppressed_drag(web_view, up.locationInWindow());
     let _ = run_loop_until(|| false, Duration::from_millis(up_ms));
@@ -344,8 +419,11 @@ pub(super) fn click_at_xy(
     Ok(landed)
 }
 
-/// Trusted drag from `start` to `target`: mouseDown at `start`, a
-/// humanized dragged path to `target`, mouseUp at `target`.
+/// Trusted drag from `start` to `target` with `modifiers` held:
+/// mouseDown at `start`, dragged moves along [`drag_steps`], mouseUp
+/// at `target`. The caller waits for the release to land.
+///
+/// [`drag_steps`]: crate::backend::common::drag_steps
 #[allow(clippy::too_many_arguments)]
 pub(super) fn drag_xy(
     web_view: &Retained<WKWebView>,
@@ -356,34 +434,134 @@ pub(super) fn drag_xy(
     mode: vs_humanize::InputMode,
     seed: u64,
     rec: Option<(&super::record::RecSink, MainThreadMarker)>,
+    modifiers: Modifiers,
 ) -> EngineResult<vs_humanize::Point> {
     let window_number = window.windowNumber();
+    let flags = modifier_flags(modifiers);
     let make = |ty: NSEventType, p: vs_humanize::Point| -> EngineResult<Retained<NSEvent>> {
         let loc = NSPoint::new(p.x, webview_height - p.y);
         NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
-            ty, loc, NSEventModifierFlags::empty(), 0.0, window_number, None, 0, 1, 1.0,
+            ty, loc, flags, 0.0, window_number, None, 0, 1, 1.0,
         ).ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
     };
     let down = make(NSEventType::LeftMouseDown, start)?;
+    set_pressed(MouseButton::Left, true);
     web_view.mouseDown(&down);
     let _ = run_loop_until(|| false, Duration::from_millis(15));
-    let landed = move_along_path(
-        web_view,
-        window,
-        webview_height,
-        start,
-        target,
-        mode,
-        seed,
-        true,
-        rec,
-    )?;
+    for step in crate::backend::common::drag_steps(start, target, mode, seed) {
+        let mv = make(NSEventType::LeftMouseDragged, step.point)?;
+        web_view.mouseDragged(&mv);
+        if let Some((sink, mtm)) = rec {
+            sink.step(web_view, mtm, step.point.x, step.point.y, step.wait_ms as f64);
+        }
+        let _ = run_loop_until(|| false, Duration::from_millis(step.wait_ms));
+    }
     let up = make(NSEventType::LeftMouseUp, target)?;
+    set_pressed(MouseButton::Left, false);
     web_view.mouseUp(&up);
     super::headless_webview::end_suppressed_drag(web_view, up.locationInWindow());
-    let _ = run_loop_until(|| false, Duration::from_millis(30));
-    Ok(landed)
+    Ok(target)
 }
+
+/// Press (`down`) or release `button` at `at` with `modifiers`, as
+/// `vs_mouse_down` / `vs_mouse_up` do. A release also ends a drag WebKit
+/// started and we suppressed.
+pub(super) fn press(
+    web_view: &Retained<WKWebView>,
+    window: &Retained<NSWindow>,
+    webview_height: f64,
+    at: vs_humanize::Point,
+    button: MouseButton,
+    modifiers: Modifiers,
+    down: bool,
+) -> EngineResult<()> {
+    let flags = modifier_flags(modifiers);
+    let ty = match (button, down) {
+        (MouseButton::Left, true) => NSEventType::LeftMouseDown,
+        (MouseButton::Left, false) => NSEventType::LeftMouseUp,
+        (MouseButton::Right, true) => NSEventType::RightMouseDown,
+        (MouseButton::Right, false) => NSEventType::RightMouseUp,
+        (MouseButton::Middle, true) => NSEventType::OtherMouseDown,
+        (MouseButton::Middle, false) => NSEventType::OtherMouseUp,
+    };
+    let event = if button == MouseButton::Middle {
+        middle_event(down, at, webview_height, 1, flags)?
+    } else {
+        NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
+            ty,
+            NSPoint::new(at.x, webview_height - at.y),
+            flags,
+            0.0,
+            window.windowNumber(),
+            None,
+            0,
+            1,
+            if down { 1.0 } else { 0.0 },
+        )
+        .ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))?
+    };
+    set_pressed(button, down);
+    match (button, down) {
+        (MouseButton::Left, true) => web_view.mouseDown(&event),
+        (MouseButton::Left, false) => {
+            web_view.mouseUp(&event);
+            super::headless_webview::end_suppressed_drag(web_view, event.locationInWindow());
+        }
+        (MouseButton::Right, true) => web_view.rightMouseDown(&event),
+        (MouseButton::Right, false) => web_view.rightMouseUp(&event),
+        (MouseButton::Middle, true) => web_view.otherMouseDown(&event),
+        (MouseButton::Middle, false) => web_view.otherMouseUp(&event),
+    }
+    Ok(())
+}
+
+/// The page's input counts now (see `input_shim.js`); `None` without
+/// the shim or when the eval fails.
+pub(super) fn input_counts(web_view: &WKWebView) -> Option<crate::backend::common::InputCounts> {
+    eval_js_string(
+        web_view,
+        crate::backend::common::INPUT_COUNTS_JS,
+        Duration::from_secs(1),
+    )
+    .ok()
+    .and_then(|r| crate::backend::common::InputCounts::parse(&r))
+}
+
+/// Wait for `keys` keyups and `ups` mouseups past `base` to reach the
+/// page, at most `budget`; without a base (no shim), turn the run loop
+/// for `fallback` instead.
+pub(super) fn wait_landed(
+    web_view: &WKWebView,
+    base: Option<&crate::backend::common::InputCounts>,
+    keys: u64,
+    ups: u64,
+    budget: Duration,
+    fallback: Duration,
+) {
+    match base {
+        Some(base) => {
+            crate::backend::common::wait_input_landed(
+                |js| eval_js_string(web_view, js, Duration::from_secs(1)).ok(),
+                |d| {
+                    let _ = run_loop_until(|| false, d);
+                },
+                base,
+                keys,
+                ups,
+                budget,
+            );
+        }
+        None => {
+            let _ = run_loop_until(|| false, fallback);
+        }
+    }
+}
+
+/// The longest a release waits for the page to see its mouseup.
+pub(super) const RELEASE_LAND_BUDGET: Duration = Duration::from_millis(500);
+
+/// The longest typing waits for its last keyup to reach the page.
+const KEYS_LAND_BUDGET: Duration = Duration::from_secs(1);
 
 /// Type `text` into the focused element with trusted per-character
 /// key events. Each char becomes a KeyDown+KeyUp NSEvent whose
@@ -424,8 +602,17 @@ pub(super) fn type_text(
         .ok_or_else(|| EngineError::Other(format!("keyEventWithType returned nil for {ch:?}")))
     };
 
+    let base = eval_js_string(
+        web_view,
+        crate::backend::common::KEY_COUNTS_JS,
+        Duration::from_secs(1),
+    )
+    .ok()
+    .and_then(|r| crate::backend::common::InputCounts::parse(&r));
     let mut cadence = crate::backend::common::KeyCadence::new(mode, text);
+    let mut keys = 0_u64;
     for (i, ch) in text.chars().enumerate() {
+        keys += 1;
         let s = ch.to_string();
         let down = make_key(NSEventType::KeyDown, &s)?;
         let up = make_key(NSEventType::KeyUp, &s)?;
@@ -446,15 +633,20 @@ pub(super) fn type_text(
             let _ = run_loop_until(|| false, Duration::from_millis(1));
         }
     }
-    // Drain the run loop several times after the final keystroke so
-    // the web-content process delivers the last keyUp -> beforeinput
-    // -> input before the caller reads the page. One block is not
-    // enough under load (CI mac dropped the last char or two);
-    // repeated short ticks give the content process more scheduling
-    // opportunities.
-    for _ in 0..6 {
-        let _ = run_loop_until(|| false, Duration::from_millis(25));
-    }
+    // WebKit queues key events and sends the next only once the web
+    // process handled the last, so the final keyUp (and its
+    // beforeinput/input) can land well after it was sent; under load CI
+    // mac read the field one or two chars short. Wait until the page
+    // has seen every keyup. Without the count (focus in a frame, no
+    // shim) turn the run loop for the fixed settle this replaced.
+    wait_landed(
+        web_view,
+        base.as_ref(),
+        keys,
+        0,
+        KEYS_LAND_BUDGET,
+        Duration::from_millis(150),
+    );
     Ok(())
 }
 
@@ -526,7 +718,6 @@ pub(super) fn click_with(
     rec: Option<(&super::record::RecSink, MainThreadMarker)>,
     opts: crate::engine::ClickOpts,
 ) -> EngineResult<vs_humanize::Point> {
-    use crate::engine::MouseButton;
     let landed = move_along_path(
         web_view,
         window,
@@ -535,24 +726,12 @@ pub(super) fn click_with(
         target,
         mode,
         seed,
-        false,
+        None,
         rec,
     )?;
     let window_number = window.windowNumber();
     let loc = NSPoint::new(target.x, webview_height - target.y);
-    let mut flags = NSEventModifierFlags::empty();
-    if opts.modifiers.shift {
-        flags |= NSEventModifierFlags::Shift;
-    }
-    if opts.modifiers.ctrl {
-        flags |= NSEventModifierFlags::Control;
-    }
-    if opts.modifiers.alt {
-        flags |= NSEventModifierFlags::Option;
-    }
-    if opts.modifiers.meta {
-        flags |= NSEventModifierFlags::Command;
-    }
+    let flags = modifier_flags(opts.modifiers);
     let (down_ty, up_ty) = match opts.button {
         MouseButton::Left => (NSEventType::LeftMouseDown, NSEventType::LeftMouseUp),
         MouseButton::Right => (NSEventType::RightMouseDown, NSEventType::RightMouseUp),
@@ -575,6 +754,7 @@ pub(super) fn click_with(
     let (down_ms, up_ms) = click_settle(mode);
     for n in 1..=isize::from(opts.count.max(1)) {
         let down = make(down_ty, n)?;
+        set_pressed(opts.button, true);
         match opts.button {
             MouseButton::Left => web_view.mouseDown(&down),
             MouseButton::Right => web_view.rightMouseDown(&down),
@@ -582,6 +762,7 @@ pub(super) fn click_with(
         }
         let _ = run_loop_until(|| false, Duration::from_millis(down_ms));
         let up = make(up_ty, n)?;
+        set_pressed(opts.button, false);
         match opts.button {
             MouseButton::Left => {
                 web_view.mouseUp(&up);

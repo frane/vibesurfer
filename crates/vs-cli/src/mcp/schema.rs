@@ -88,7 +88,7 @@ fn base_tools() -> Vec<Value> {
             ("mode", str_prop("careful (default) | human | robotic.", false)),
             ("capture", bool_prop("Attach a screenshot.", false)),
         ])),
-        tool("vs_pointer", "Trusted mouse input at CSS px: move | click | hover | drag (to x2,y2) | wheel (dx,dy) | drop (files, data).", obj(&[
+        tool("vs_pointer", "Trusted mouse input at CSS px: move | click | hover | drag (to x2,y2) | down | up (press, release) | wheel (dx,dy) | drop (files, data).", obj(&[
             page(),
             ("op", str_prop("", true)),
             ("x", num_prop("", true)),

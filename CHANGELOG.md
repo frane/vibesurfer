@@ -6,6 +6,16 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+### Added
+- `vs mouse-down` / `vs mouse-up` (wire `vs_mouse_down` / `vs_mouse_up`, MCP `vs_pointer` ops `down` and `up`): press or release one button at a point, with `--button` and `--modifiers`. Moves in between drag with the button held, as Playwright's `mouse.down()`/`mouse.up()`; a held press is `click({delay})`. On macOS the page now reads `buttons` right on moves while a button is held (WebKit read the hardware state, so it was always 0). Cell `cell_mouse_down_holds_until_mouse_up`.
+- `vs drag --modifiers shift,ctrl,alt,meta`: the keys are held for the whole drag on all three engines, and the drag events carry them. Cell `cell_drag_holds_its_modifiers`.
+
+### Fixed
+- `vs drag` over a draggable element follows the HTML drag-and-drop processing model. The page saw the engine's trusted `dragstart` (cancelled), then `mouseup`, then the whole chain again untrusted, with one `dragover`, a new `DataTransfer` per event (the drop read empty data) and a `drop` whether or not the target accepted. Now the trusted `dragstart` reaches the page uncancelled with one `DataTransfer` for the whole drag, each move fires `drag`, `dragenter`/`dragleave` as the element under the pointer changes and `dragover` on it, the release drops only where the last `dragover` was cancelled (else `dragleave`), and `dragend` reports the effect. Moves, release and click no longer reach the page during a drag. A document-start shim drives it from the native moves on every engine. Cells `cell_html5_drag_follows_the_processing_model`, `cell_html5_drag_leaves_and_skips_a_refusing_target`.
+- `vs drop` carries any MIME type (`text/url`, `application/x-...`) in `DataTransfer.items` and `getAsString` as well as `types` and `getData`, and `dragenter`/`dragover` list the types. Capybara reads drops through `items`, which had only the types the OS pasteboard knows. Cell `cell_drop_carries_custom_mime_types`.
+- Events sessions: a click on the `<label>` of a file input reaches the input. The file chooser shim cancelled the label's click, so the input and its listeners never got one; it now catches the chooser at the input's own click. Cell `cell_file_chooser_through_a_label_reaches_the_input`.
+- `vs type` returns as soon as the page has every keyup instead of after a fixed 150 ms settle (macOS and Linux), so a short text no longer costs as much as a long one. Cell `cell_type_returns_once_keys_land`.
+
 ## [0.3.4] - 2026-12-03
 
 ### Changed

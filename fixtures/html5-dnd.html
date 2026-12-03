@@ -1,0 +1,77 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>HTML5 drag and drop</title>
+<style>
+  body { margin: 0; }
+  .box { position: absolute; top: 40px; width: 100px; height: 100px; }
+  #src { left: 40px; background: #c33; }
+  #a { left: 240px; background: #3c3; }
+  #b { left: 440px; background: #33c; }
+  #btn { position: absolute; left: 40px; top: 240px; width: 120px; height: 40px; }
+</style>
+</head>
+<body>
+<div id="src" class="box" draggable="true">drag me</div>
+<div id="a" class="box">accepts</div>
+<div id="b" class="box">refuses</div>
+<button id="btn">hold me</button>
+<script>
+  // window.__ev: type:target:trusted:modifiers, in order.
+  window.__ev = [];
+  window.__drop = null;
+  window.__end = null;
+  window.__dts = [];
+  window.__str = null;
+  var dragging = false;
+  function mods(e) {
+    return (e.shiftKey ? 's' : '') + (e.ctrlKey ? 'c' : '') + (e.altKey ? 'a' : '') + (e.metaKey ? 'm' : '');
+  }
+  function log(e) {
+    var id = e.target && e.target.id ? e.target.id : (e.target && e.target.nodeName) || '?';
+    window.__ev.push(e.type + ':' + id + ':' + (e.isTrusted ? 'T' : 'U') + ':' + mods(e));
+    if (e.dataTransfer && window.__dts.indexOf(e.dataTransfer) < 0) window.__dts.push(e.dataTransfer);
+  }
+  ['dragstart', 'drag', 'dragenter', 'dragover', 'dragleave', 'drop', 'dragend'].forEach(function (t) {
+    document.addEventListener(t, function (e) { if (t !== 'drag') log(e); });
+  });
+  ['mousedown', 'mouseup', 'click'].forEach(function (t) {
+    document.addEventListener(t, function (e) {
+      if (dragging || e.target.id === 'btn') log(e);
+    });
+  });
+  document.addEventListener('mousemove', function (e) {
+    if (dragging) log(e);
+    if (e.target.id === 'btn') window.__btnButtons = e.buttons;
+  });
+  var src = document.getElementById('src');
+  src.addEventListener('dragstart', function (e) {
+    dragging = true;
+    e.dataTransfer.setData('text/plain', 'payload');
+    e.dataTransfer.setData('text/x-custom', 'c');
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  src.addEventListener('dragend', function (e) {
+    dragging = false;
+    window.__end = e.dataTransfer.dropEffect;
+  });
+  var a = document.getElementById('a');
+  a.addEventListener('dragover', function (e) {
+    e.preventDefault();
+    window.__overText = e.dataTransfer.getData('text/plain');
+    window.__overTypes = [].slice.call(e.dataTransfer.types).join(',');
+  });
+  a.addEventListener('drop', function (e) {
+    e.preventDefault();
+    var dt = e.dataTransfer;
+    window.__drop = JSON.stringify({
+      types: [].slice.call(dt.types),
+      text: dt.getData('text/plain'),
+      custom: dt.getData('text/x-custom'),
+      effect: dt.dropEffect,
+    });
+    var item = [].slice.call(dt.items).filter(function (i) { return i.type === 'text/plain'; })[0];
+    if (item) item.getAsString(function (s) { window.__str = s; });
+  });
+</script>
+</body>
+</html>

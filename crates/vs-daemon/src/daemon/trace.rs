@@ -55,6 +55,8 @@ fn method_of(ctx: &AuditCtx) -> Option<String> {
         "vs_click_at" => "mouse.click",
         "vs_move_to" | "vs_hover_at" => "mouse.move",
         "vs_drag" => "mouse.drag",
+        "vs_mouse_down" => "mouse.down",
+        "vs_mouse_up" => "mouse.up",
         "vs_wheel" => "mouse.wheel",
         "vs_type" => "keyboard.type",
         "vs_key" => "keyboard.press",

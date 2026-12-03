@@ -30,7 +30,7 @@ Frequent flags also have short forms: `-S` (`--session`), `-j` (`--json`), `-F` 
 
 ## Primitives
 
-Wire form is `vs_<name>` (over the socket); CLI subcommand is `<name>` with hyphens. Over MCP, related commands share one tool with an `op`: `vs_session` (open, close), `vs_open` (with `page`: goto), `vs_view` (with `ref`: read; with `schema`: extract), `vs_pointer` (move, click, hover, drag, wheel, drop), `vs_prompt` (form, wait, input, confirm, pending_url), `vs_record` (start, stop), `vs_mark` (with `target`: annotate), `vs_viewport` (with `refs`: layout), `vs_inspect` (kind `init-script`), `vs_auth` (sub `cookies`), `vs_status` (op log, skill), `vs_net` (op). The rest keep their command name. The older per-command tool names still work. `vs flow` is CLI only: over MCP each step is its own call. Each call returns a state envelope (`@<token>` success, `! CODE` error, `? warning` lines before the envelope).
+Wire form is `vs_<name>` (over the socket); CLI subcommand is `<name>` with hyphens. Over MCP, related commands share one tool with an `op`: `vs_session` (open, close), `vs_open` (with `page`: goto), `vs_view` (with `ref`: read; with `schema`: extract), `vs_pointer` (move, click, hover, drag, down, up, wheel, drop), `vs_prompt` (form, wait, input, confirm, pending_url), `vs_record` (start, stop), `vs_mark` (with `target`: annotate), `vs_viewport` (with `refs`: layout), `vs_inspect` (kind `init-script`), `vs_auth` (sub `cookies`), `vs_status` (op log, skill), `vs_net` (op). The rest keep their command name. The older per-command tool names still work. `vs flow` is CLI only: over MCP each step is its own call. Each call returns a state envelope (`@<token>` success, `! CODE` error, `? warning` lines before the envelope).
 
 ### Lifecycle (1–4)
 
@@ -84,12 +84,13 @@ Coordinate-addressed input with native trusted dispatch on every backend. macOS 
 | 21 | `vs click-at <PAGE> <X> <Y> --token=<TOK> [-M=human] [--button right\|middle] [--count 2] [--modifiers shift,ctrl,alt,meta]` | `ca` | Trusted click at (x, y) after a humanized lead-in; right, middle, double and modified clicks are native too. |
 | 22 | `vs hover-at <PAGE> <X> <Y> [-M=human]` | `ha` | Hover at (x, y). |
 | 22b | `vs wheel <PAGE> <X> <Y> <DX> <DY> [-M=human]` | `wh` | Trusted wheel turn at (x, y); positive DY scrolls down. |
-| 23 | `vs drag <PAGE> <X1> <Y1> <X2> <Y2> --token=<TOK> [-M=human]` | `dr` | Press at start, drag along a humanized path, release at end. v0.1.11+ also synthesizes the HTML5 `DragEvent` chain (`dragstart` → `dragenter` → `dragover` → `drop` → `dragend` with a real `DataTransfer`) so react-dnd, native `draggable="true"` widgets, and React-Flow HTML5-backend nodes observe the drop. |
+| 23 | `vs drag <PAGE> <X1> <Y1> <X2> <Y2> --token=<TOK> [-M=human] [--modifiers shift,ctrl,alt,meta]` | `dr` | Press at start, drag along a path, release at end, keys held. Over a draggable element the page gets the HTML5 drag events (one `DataTransfer`, `dragover` along the way, `drop` only where `dragover` was cancelled, `dragend`). |
+| 23b | `vs mouse-down <PAGE> <X> <Y> --token=<TOK> [--button] [--modifiers]`, `vs mouse-up` (same) | `md`, `mu` | Press, or release, at (x, y). `mt` in between drags with the button held. |
 
 
 `vs cookies <PAGE> list|clear|set '<JSON>'` (`ck`) reads and writes the page's jar host-side, HttpOnly included. `vs viewport <PAGE> keep --zoom 0.4` lays the page out wider and fits it to the view (mobile layout).
 
-`vs drop <PAGE> <X> <Y> [--file PATH]... [--data MIME=VALUE]...` drops files and strings at a point as a drag from another app: trusted `dragenter`/`dragover`/`drop`, real `File` objects. Prints `accepted`, or `refused` when the page's dragover declined. MCP `vs_pointer` op `drop` (`{page, x, y, files?, data?}`).
+`vs drop <PAGE> <X> <Y> [--file PATH]... [--data MIME=VALUE]...` drops files and strings (any MIME type) at a point as a drag from another app: trusted `dragenter`/`dragover`/`drop`, real `File` objects. Prints `accepted`, or `refused` when the page's dragover declined. MCP `vs_pointer` op `drop` (`{page, x, y, files?, data?}`).
 
 ### Human-in-loop (24–25, v0.1.9+; MCP-aware in v0.1.12+)
 

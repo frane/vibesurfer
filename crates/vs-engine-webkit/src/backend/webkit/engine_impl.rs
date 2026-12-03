@@ -22,7 +22,7 @@ use super::{
     abandon_view, abandon_view_keep_ucc, add_document_start_script, capture, cookie_store, drop,
     enable_media_devices, eval, flush_raf, frames, host_view, input, inspector_handler, loopback,
     pump_for_reap, record, vs_humanize_seed_for_xy, WkBackend, WkPage, FAILED_OPEN_REAP_TURNS,
-    NO_NATIVE_DRAG_JS, RAF_SHIM_JS,
+    INPUT_SHIM_JS, RAF_SHIM_JS,
 };
 
 use crate::backend::common::{parse_snapshot, SNAPSHOT_DOM_WALKER_JS as SNAPSHOT_JS, WEBAUTHN_JS};
@@ -49,8 +49,8 @@ impl Engine for WkBackend {
         super::disable_writing_tools(&config);
 
         let ucc = unsafe { config.userContentController() };
-        // No native drags, in every frame (see NO_NATIVE_DRAG_JS).
-        add_document_start_script(mtm, &ucc, NO_NATIVE_DRAG_JS);
+        // Native-input shim, in every frame (see INPUT_SHIM_JS).
+        add_document_start_script(mtm, &ucc, INPUT_SHIM_JS);
         // Inject the rAF-flush shim at document-start so `act` can drive
         // pending requestAnimationFrame callbacks even though a headless
         // macOS page has its frame clock paused (see RAF_SHIM_JS).
@@ -105,6 +105,7 @@ impl Engine for WkBackend {
                 cookie_baseline: std::cell::RefCell::new(None),
                 cookie_next_seq: std::cell::RefCell::new(0),
                 last_mouse: std::cell::Cell::new(vs_humanize::Point { x: 0.0, y: 0.0 }),
+                held: std::cell::Cell::new(None),
                 frames: frames.clone(),
                 proxy_port,
                 loopback,
@@ -651,23 +652,25 @@ impl Engine for WkBackend {
         self.follow_new_window(page, false)
     }
 
+    #[allow(clippy::too_many_lines)]
     fn cursor_op(&mut self, page: PageHandle, op: CursorOp, mode: InputMode) -> EngineResult<()> {
         let mtm = self.mtm;
         self.forget_new_window(page)?;
-        let (web_view, window, webview_height, start) = {
+        let (web_view, window, webview_height, start, held) = {
             let p = self.page_mut(page)?;
             (
                 p.web_view.clone(),
                 p.window.clone(),
                 p.web_view.frame().size.height,
                 p.last_mouse.get(),
+                p.held.get(),
             )
         };
         let humanize_mode = vs_humanize::InputMode::from(mode);
         let seed = vs_humanize_seed_for_xy(op);
         let rec = self.recording.get(&page).map(|s| (s, mtm));
-        let landed = match op {
-            CursorOp::MoveTo { x, y } | CursorOp::HoverAt { x, y } => input::move_along_path(
+        let move_to = |x, y| {
+            input::move_along_path(
                 &web_view,
                 &window,
                 webview_height,
@@ -675,9 +678,25 @@ impl Engine for WkBackend {
                 vs_humanize::Point { x, y },
                 humanize_mode,
                 seed,
-                false,
+                held,
                 rec,
-            )?,
+            )
+        };
+        // A release waits until the page has its mouseup: WebKit queues
+        // mouse events, and a drop runs in the page's mouseup handling.
+        let release_lands = |base: Option<crate::backend::common::InputCounts>| {
+            input::wait_landed(
+                &web_view,
+                base.as_ref(),
+                0,
+                1,
+                input::RELEASE_LAND_BUDGET,
+                std::time::Duration::from_millis(30),
+            );
+        };
+        let mut now_held = held;
+        let landed = match op {
+            CursorOp::MoveTo { x, y } | CursorOp::HoverAt { x, y } => move_to(x, y)?,
             CursorOp::ClickAt { x, y } => input::click_at_xy(
                 &web_view,
                 &window,
@@ -688,7 +707,14 @@ impl Engine for WkBackend {
                 seed,
                 rec,
             )?,
-            CursorOp::Drag { x1, y1, x2, y2 } => {
+            CursorOp::Drag {
+                x1,
+                y1,
+                x2,
+                y2,
+                modifiers,
+            } => {
+                let base = input::input_counts(&web_view);
                 let landed = input::drag_xy(
                     &web_view,
                     &window,
@@ -698,12 +724,50 @@ impl Engine for WkBackend {
                     humanize_mode,
                     seed,
                     rec,
+                    modifiers,
                 )?;
-                // After the OS-level drag completes, fire the HTML5
-                // DragEvent chain via JS so react-dnd / native HTML5 /
-                // React-Flow HTML5-backend targets observe the drop.
-                let html5_js = crate::backend::common::build_html5_drag_js(x1, y1, x2, y2);
-                let _ = eval_js_string(&web_view, &html5_js, std::time::Duration::from_secs(2));
+                release_lands(base);
+                landed
+            }
+            CursorOp::Down {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
+                let landed = move_to(x, y)?;
+                input::press(
+                    &web_view,
+                    &window,
+                    webview_height,
+                    landed,
+                    button,
+                    modifiers,
+                    true,
+                )?;
+                let _ = run_loop_until(|| false, std::time::Duration::from_millis(15));
+                now_held = Some(button);
+                landed
+            }
+            CursorOp::Up {
+                x,
+                y,
+                button,
+                modifiers,
+            } => {
+                let landed = move_to(x, y)?;
+                let base = input::input_counts(&web_view);
+                input::press(
+                    &web_view,
+                    &window,
+                    webview_height,
+                    landed,
+                    button,
+                    modifiers,
+                    false,
+                )?;
+                release_lands(base);
+                now_held = None;
                 landed
             }
             CursorOp::Click { x, y, opts } => input::click_with(
@@ -718,29 +782,24 @@ impl Engine for WkBackend {
                 opts,
             )?,
             CursorOp::Wheel { x, y, dx, dy } => {
-                let landed = input::move_along_path(
-                    &web_view,
-                    &window,
-                    webview_height,
-                    start,
-                    vs_humanize::Point { x, y },
-                    humanize_mode,
-                    seed,
-                    false,
-                    rec,
-                )?;
+                let landed = move_to(x, y)?;
                 input::wheel(&web_view, webview_height, landed, dx, dy)?;
                 landed
             }
         };
         if let Some(p) = self.pages.get(&page) {
             p.last_mouse.set(landed);
+            p.held.set(now_held);
         }
         self.follow_new_window(
             page,
-            matches!(op, CursorOp::ClickAt { .. } | CursorOp::Click { .. }),
+            matches!(
+                op,
+                CursorOp::ClickAt { .. } | CursorOp::Click { .. } | CursorOp::Up { .. }
+            ),
         )
     }
+
     fn capabilities(&self) -> EngineCapabilities {
         // Inspector console + network reflect actual install-path
         // success: a flag is `true` only if at least one currently-open
