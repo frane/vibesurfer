@@ -322,6 +322,27 @@ pub fn run(cli: &Cli) -> Result<Response> {
     let req = cli.command.to_request(session_id.as_deref())?;
     let mut resp = client.call(&req).context("daemon call")?;
 
+    // A page belongs to one session and its id is unique. A caller that
+    // named no session (each Bash call of an agent can be a new shell
+    // session, so its remembered session differs) gets the page's own,
+    // which the error names, and keeps it for its next calls.
+    if cli.session.is_none() {
+        if let vs_protocol::Envelope::Error {
+            code: vs_protocol::ErrorCode::WrongSession,
+            args,
+        } = &resp.envelope
+        {
+            if let Some(owner) = args.iter().find_map(|a| a.strip_prefix("page_session=")) {
+                let owner = owner.to_string();
+                let retry = cli.command.to_request(Some(&owner))?;
+                resp = client.call(&retry).context("daemon call")?;
+                if let Some(key) = caller_key.as_ref() {
+                    let _ = save_caller_session(&paths, key, &owner);
+                }
+            }
+        }
+    }
+
     match (&cli.command, &resp.envelope) {
         (Command::SessionOpen { .. }, vs_protocol::Envelope::Success(_)) => {
             if let (Some(line), Some(key)) = (resp.body.first(), caller_key.as_ref()) {

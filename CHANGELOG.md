@@ -9,6 +9,8 @@ All notable changes to vibesurfer are recorded here. The format follows
 ### Fixed
 - A click (`vs_act` click, key or submit, `vs_click_at`) that follows a link now waits for the navigation it started, up to 5 s, and answers with the new page. It used to return before the navigation began, so a `vs_view` right after still showed the page being left. A click that starts no navigation waits at most 150 ms. Test clients' locator clicks are unchanged. Cell `cell_act_click_on_link_returns_new_page`.
 - `vs view P | head` and other early-closing pipes no longer make the client panic on a broken pipe; it exits quietly.
+- A command that names a page but no session now reaches the page's own session instead of failing with `WRONG_SESSION`. An agent's tool calls can each run in a new shell session, so its remembered session was a different one on every call; the CLI now resends to the page's session and keeps it.
+- `--token` accepts the token as the envelope prints it, with the leading `@`. Agents copy it that way, and got `bad --token`.
 - `vs_capture` with `--scale` or `--clip` (test libraries) no longer computes the `viewport WxH scale=S` row added in 0.3.2: those callers set the image geometry themselves, and the row cost every screenshot an extra page round trip, enough to starve a short screencast of frames on a loaded runner.
 
 ## [0.3.3] - 2026-12-02

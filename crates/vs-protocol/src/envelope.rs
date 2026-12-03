@@ -45,6 +45,9 @@ impl fmt::Display for StateToken {
 impl FromStr for StateToken {
     type Err = ParseError;
     fn from_str(s: &str) -> Result<Self> {
+        // The envelope prints a token as `@<hex>`, and agents copy it
+        // with the `@`: take that form too.
+        let s = s.strip_prefix('@').unwrap_or(s);
         if s.len() != 16
             || !s
                 .bytes()
@@ -245,6 +248,8 @@ mod tests {
         let t = StateToken([0xa3, 0xf9, 0xb2, 0xc1, 0xd4, 0xe6, 0xf7, 0x0a]);
         assert_eq!(t.to_string(), "a3f9b2c1d4e6f70a");
         assert_eq!("a3f9b2c1d4e6f70a".parse::<StateToken>().unwrap(), t);
+        // As printed in an envelope head.
+        assert_eq!("@a3f9b2c1d4e6f70a".parse::<StateToken>().unwrap(), t);
     }
 
     #[test]
