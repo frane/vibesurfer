@@ -43,14 +43,14 @@ use std::ffi::c_void;
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Once};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use block2::RcBlock;
 use objc2::rc::Retained;
 use objc2::runtime::{AnyClass, Bool, ProtocolObject, Sel};
 use objc2::{define_class, msg_send, sel, DefinedClass, MainThreadMarker, MainThreadOnly, Message};
 use objc2_foundation::{
-    NSArray, NSDate, NSHTTPCookie, NSObject, NSObjectProtocol, NSString, NSURLRequest,
+    NSArray, NSDate, NSHTTPCookie, NSObject, NSObjectProtocol, NSString, NSURLRequest, NSURL,
 };
 use objc2_web_kit::{
     WKHTTPCookieStore, WKURLSchemeHandler, WKURLSchemeTask, WKWebView, WKWebViewConfiguration,
@@ -272,7 +272,19 @@ fn start_task(port: u16, web_view: &WKWebView, task: &ProtocolObject<dyn WKURLSc
             }
         }
     }
-    let body = request_body(&req);
+    let mut body = request_body(&req);
+    if let Some((target, ctype)) = form_body_target(&url) {
+        keep_form_body(target, ctype, body);
+        answer_locally(task, &url, 204);
+        return;
+    }
+    if body.is_empty() && method.eq_ignore_ascii_case("POST") {
+        if let Some((ctype, kept)) = take_form_body(&url, &headers) {
+            headers.retain(|(k, _)| !k.eq_ignore_ascii_case("content-type"));
+            headers.push(("Content-Type".into(), ctype));
+            body = kept;
+        }
+    }
     let cookies = unsafe {
         web_view
             .configuration()
@@ -371,8 +383,137 @@ fn forget(id: u64) {
     }
 }
 
+/// Where `BODY_SHIM_JS` sends a form's bytes ahead of its submission.
+/// The daemon proxy answers it too (`FORM_BODY_PATH` there).
+const FORM_BODY_PATH: &str = "/__vs_form_body__";
+/// Form bodies older than this are not matched to a request any more.
+const FORM_BODY_TTL: Duration = Duration::from_secs(30);
+
+pub(super) const BODY_SHIM_JS: &str = include_str!("body_shim.js");
+
+struct FormBody {
+    /// The form's action URL, without a fragment.
+    url: String,
+    ctype: String,
+    body: Vec<u8>,
+    at: Instant,
+}
+
+thread_local! {
+    /// Form bodies the shim sent, oldest first.
+    static FORM_BODIES: RefCell<Vec<FormBody>> = const { RefCell::new(Vec::new()) };
+}
+
+/// For a request to [`FORM_BODY_PATH`]: the action URL and content
+/// type its query names.
+fn form_body_target(url: &str) -> Option<(String, String)> {
+    let rest = url.split_once("://")?.1;
+    let path_q = &rest[rest.find('/')?..];
+    let path_q = path_q.split('#').next().unwrap_or(path_q);
+    let (path, query) = path_q.split_once('?').unwrap_or((path_q, ""));
+    if path != FORM_BODY_PATH {
+        return None;
+    }
+    let mut u = None;
+    let mut t = String::new();
+    for kv in query.split('&') {
+        match kv.split_once('=') {
+            Some(("u", v)) => u = Some(percent_decode(v)),
+            Some(("t", v)) => t = percent_decode(v),
+            _ => {}
+        }
+    }
+    Some((u?, t))
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let hex = |at: usize| bytes.get(at).and_then(|&c| (c as char).to_digit(16));
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut at = 0;
+    while at < bytes.len() {
+        match (bytes[at], hex(at + 1), hex(at + 2)) {
+            (b'%', Some(high), Some(low)) => {
+                out.push(u8::try_from(high * 16 + low).unwrap_or(b'?'));
+                at += 3;
+            }
+            (b'+', _, _) => {
+                out.push(b' ');
+                at += 1;
+            }
+            (byte, _, _) => {
+                out.push(byte);
+                at += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn without_fragment(url: &str) -> &str {
+    url.split('#').next().unwrap_or(url)
+}
+
+fn keep_form_body(url: String, ctype: String, body: Vec<u8>) {
+    FORM_BODIES.with(|f| {
+        let mut f = f.borrow_mut();
+        f.retain(|b| b.at.elapsed() < FORM_BODY_TTL);
+        f.push(FormBody {
+            url: without_fragment(&url).to_string(),
+            ctype,
+            body,
+            at: Instant::now(),
+        });
+        if f.len() > 16 {
+            f.remove(0);
+        }
+    });
+}
+
+/// The kept body of a multipart POST that came without one: the one
+/// sent for its URL, else the newest (WebKit may spell a URL
+/// differently from the page).
+fn take_form_body(url: &str, headers: &[(String, String)]) -> Option<(String, Vec<u8>)> {
+    let multipart = headers.iter().any(|(k, v)| {
+        k.eq_ignore_ascii_case("content-type")
+            && v.to_ascii_lowercase().starts_with("multipart/form-data")
+    });
+    if !multipart {
+        return None;
+    }
+    FORM_BODIES.with(|f| {
+        let mut f = f.borrow_mut();
+        f.retain(|b| b.at.elapsed() < FORM_BODY_TTL);
+        let i = f
+            .iter()
+            .rposition(|b| b.url == without_fragment(url))
+            .or_else(|| f.len().checked_sub(1))?;
+        let b = f.remove(i);
+        Some((b.ctype, b.body))
+    })
+}
+
+/// Finish `task` here with an empty `status` response.
+fn answer_locally(task: &ProtocolObject<dyn WKURLSchemeTask>, url: &str, status: u16) {
+    let Some(ns_url) = NSURL::URLWithString(&NSString::from_str(url)) else {
+        return;
+    };
+    let response = response::http_response(
+        &ns_url,
+        status,
+        &[("Content-Length".to_string(), "0".to_string())],
+    );
+    let _ = objc2::exception::catch(std::panic::AssertUnwindSafe(|| unsafe {
+        task.didReceiveResponse(&response);
+        task.didFinish();
+    }));
+}
+
 /// The request body: `HTTPBody`, or the stream WebKit hands over for
-/// blobs and form data, read to its end.
+/// form data, read to its end. A body with a blob in it (a file in a
+/// form, a `Blob` or `FormData` posted by script) comes as neither:
+/// the UI process cannot resolve blobs. `BODY_SHIM_JS` sends such
+/// bodies as bytes instead.
 fn request_body(req: &NSURLRequest) -> Vec<u8> {
     if let Some(d) = req.HTTPBody() {
         return d.to_vec();
@@ -525,4 +666,34 @@ fn post(id: u64, generation: u64, msg: Msg) {
         msg,
     }));
     unsafe { dispatch_async_f(&raw const _dispatch_main_q, job.cast(), run) };
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn form_bodies_go_to_the_matching_post() {
+        let (u, t) = form_body_target(
+            "http://127.0.0.1:9/__vs_form_body__?u=http%3A%2F%2F127.0.0.1%3A9%2Fup%3Fa%3D1&t=multipart%2Fform-data%3B%20boundary%3Dxyz",
+        )
+        .unwrap();
+        assert_eq!(u, "http://127.0.0.1:9/up?a=1");
+        assert_eq!(t, "multipart/form-data; boundary=xyz");
+        assert!(form_body_target("http://127.0.0.1:9/upload?u=x").is_none());
+
+        keep_form_body(u, t, b"bytes".to_vec());
+        let plain = [("Content-Type".to_string(), "text/plain".to_string())];
+        assert!(take_form_body("http://127.0.0.1:9/up?a=1", &plain).is_none());
+        let multipart = [(
+            "Content-Type".to_string(),
+            "multipart/form-data; boundary=WebKit".to_string(),
+        )];
+        let (ct, body) = take_form_body("http://127.0.0.1:9/up?a=1#f", &multipart).unwrap();
+        assert_eq!(
+            (ct.as_str(), body.as_slice()),
+            ("multipart/form-data; boundary=xyz", &b"bytes"[..])
+        );
+        assert!(take_form_body("http://127.0.0.1:9/up?a=1", &multipart).is_none());
+    }
 }

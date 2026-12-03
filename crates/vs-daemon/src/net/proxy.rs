@@ -193,6 +193,17 @@ fn is_sw_report(req: &ProxyRequest) -> bool {
         && parse_http_url(&req.url).is_ok_and(|u| u.path == SW_REPORT_PATH)
 }
 
+/// Where the macOS body shim (`vs-engine-webkit`'s
+/// `loopback/body_shim.js`) sends a form's bytes ahead of submitting
+/// it. Only the loopback scheme handler needs them; when the page is in
+/// a proxied view they land here and are dropped, unseen.
+const FORM_BODY_PATH: &str = "/__vs_form_body__";
+
+fn is_form_body(req: &ProxyRequest) -> bool {
+    req.method.eq_ignore_ascii_case("POST")
+        && parse_http_url(&req.url).is_ok_and(|u| u.path.split('?').next() == Some(FORM_BODY_PATH))
+}
+
 fn is_sw_script(req: &ProxyRequest) -> bool {
     get(&req.headers, "service-worker").is_some_and(|v| v.eq_ignore_ascii_case("script"))
 }
@@ -229,8 +240,10 @@ fn exchange(
         conn.get_mut().kill();
         return Ok(());
     }
-    if is_sw_report(req) {
-        net.ev_service_worker(&req.body);
+    if is_sw_report(req) || is_form_body(req) {
+        if is_sw_report(req) {
+            net.ev_service_worker(&req.body);
+        }
         let w = conn.get_mut();
         write_head(w, "HTTP/1.1 204 No Content", &vec![close_field()])?;
         w.flush()?;
