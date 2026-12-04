@@ -29,11 +29,9 @@ pub(crate) use download::{run_download, run_download_list};
 pub(crate) use fragment::{assign_location_js, fragment_navigation, FragmentNav, FRAGMENT_GRACE};
 #[cfg(not(target_os = "macos"))]
 pub(crate) use input::cursor_seed;
-pub(crate) use input::{
-    drag_steps, wait_input_landed, InputCounts, KeyCadence, INPUT_COUNTS_JS,
-};
 #[cfg(not(target_os = "windows"))]
 pub(crate) use input::KEY_COUNTS_JS;
+pub(crate) use input::{drag_steps, wait_input_landed, InputCounts, KeyCadence, INPUT_COUNTS_JS};
 pub(crate) use inspect::{
     cookie_to_storage_entry, diff_cookies, run_dom, run_eval, run_performance, run_script_source,
     run_scripts, run_storage,

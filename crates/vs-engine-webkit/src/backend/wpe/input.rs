@@ -129,7 +129,9 @@ pub(super) fn drag_with(
 
 /// The page's input counts now (see `input_shim.js`); `None` without
 /// the shim or when the eval fails.
-pub(super) fn input_counts(web_view: &webkit6::WebView) -> Option<crate::backend::common::InputCounts> {
+pub(super) fn input_counts(
+    web_view: &webkit6::WebView,
+) -> Option<crate::backend::common::InputCounts> {
     input_counts_with(web_view, crate::backend::common::INPUT_COUNTS_JS)
 }
 

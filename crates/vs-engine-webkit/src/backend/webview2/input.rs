@@ -165,7 +165,9 @@ pub(super) fn cdp_move_held(
 
 /// The page's input counts now (see `input_shim.js`); `None` without
 /// the shim or when the script fails.
-pub(super) fn input_counts(web_view: &ICoreWebView2) -> Option<crate::backend::common::InputCounts> {
+pub(super) fn input_counts(
+    web_view: &ICoreWebView2,
+) -> Option<crate::backend::common::InputCounts> {
     execute_script(web_view, crate::backend::common::INPUT_COUNTS_JS)
         .ok()
         .and_then(|r| crate::backend::common::InputCounts::parse(&r))
@@ -178,7 +180,10 @@ pub(super) const RELEASE_LAND_BUDGET: Duration = Duration::from_millis(500);
 /// [`RELEASE_LAND_BUDGET`]. DevTools input is acknowledged before a
 /// renderer that aligns input to frames dispatches it, and a drop runs
 /// in the page's mouseup handling.
-pub(super) fn wait_released(web_view: &ICoreWebView2, base: Option<&crate::backend::common::InputCounts>) {
+pub(super) fn wait_released(
+    web_view: &ICoreWebView2,
+    base: Option<&crate::backend::common::InputCounts>,
+) {
     if let Some(base) = base {
         crate::backend::common::wait_input_landed(
             |js| execute_script(web_view, js).ok(),

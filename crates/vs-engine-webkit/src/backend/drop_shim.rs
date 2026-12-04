@@ -51,7 +51,10 @@ pub(crate) fn install_js(data: &DropData) -> Option<String> {
     Some(
         SHIM.replace("__EXTRA__", &serde_json::Value::Object(extra).to_string())
             .replace("__FILES__", &serde_json::Value::Array(files).to_string())
-            .replace("__CARRIER__", if needs_carrier(data) { "true" } else { "false" }),
+            .replace(
+                "__CARRIER__",
+                if needs_carrier(data) { "true" } else { "false" },
+            ),
     )
 }
 

@@ -140,7 +140,11 @@ pub(super) fn click_at_rect(
             1,
             1.0,
         )
-        .ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
+        .ok_or_else(|| {
+            EngineError::Other(format!(
+                "NSEvent::mouseEventWithType returned nil for {ty:?}"
+            ))
+        })
     };
 
     // Humanized lead-in: dispatch a sequence of MouseMoved events along
@@ -273,7 +277,12 @@ extern "C-unwind" fn mouse_location(_this: *const AnyObject, _sel: objc2::runtim
 }
 
 /// Answer the class or instance method `sel` of `cls` with `imp`.
-unsafe fn replace(cls: &objc2::runtime::AnyClass, sel: objc2::runtime::Sel, imp: objc2::runtime::Imp, types: &std::ffi::CStr) {
+unsafe fn replace(
+    cls: &objc2::runtime::AnyClass,
+    sel: objc2::runtime::Sel,
+    imp: objc2::runtime::Imp,
+    types: &std::ffi::CStr,
+) {
     objc2::ffi::class_replaceMethod(std::ptr::from_ref(cls).cast_mut(), sel, imp, types.as_ptr());
 }
 
@@ -295,13 +304,19 @@ pub(super) fn hook_pointer() {
         type Sel = objc2::runtime::Sel;
         let event = objc2::class!(NSEvent).metaclass();
         let buttons: objc2::runtime::Imp = std::mem::transmute(
-            pressed_mouse_buttons as extern "C-unwind" fn(*const objc2::runtime::AnyClass, Sel) -> usize,
+            pressed_mouse_buttons
+                as extern "C-unwind" fn(*const objc2::runtime::AnyClass, Sel) -> usize,
         );
         replace(event, objc2::sel!(pressedMouseButtons), buttons, c"Q@:");
         let location: objc2::runtime::Imp = std::mem::transmute(
             mouse_location as extern "C-unwind" fn(*const AnyObject, Sel) -> NSPoint,
         );
-        replace(event, objc2::sel!(mouseLocation), location, c"{CGPoint=dd}@:");
+        replace(
+            event,
+            objc2::sel!(mouseLocation),
+            location,
+            c"{CGPoint=dd}@:",
+        );
         replace(
             objc2::class!(NSWindow),
             objc2::sel!(mouseLocationOutsideOfEventStream),
@@ -401,7 +416,11 @@ pub(super) fn move_along_path(
             1,
             if held.is_some() { 1.0 } else { 0.0 },
         )
-        .ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
+        .ok_or_else(|| {
+            EngineError::Other(format!(
+                "NSEvent::mouseEventWithType returned nil for {ty:?}"
+            ))
+        })
     };
     let path = vs_humanize::mouse_path(start, end, mode, seed);
     let mut prev_ms: u128 = 0;
@@ -462,8 +481,21 @@ pub(super) fn click_at_xy(
     let loc = NSPoint::new(target.x, webview_height - target.y);
     let make = |ty: NSEventType| -> EngineResult<Retained<NSEvent>> {
         mouse_event(
-            ty, loc, NSEventModifierFlags::empty(), 0.0, window_number, None, 0, 1, 1.0,
-        ).ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
+            ty,
+            loc,
+            NSEventModifierFlags::empty(),
+            0.0,
+            window_number,
+            None,
+            0,
+            1,
+            1.0,
+        )
+        .ok_or_else(|| {
+            EngineError::Other(format!(
+                "NSEvent::mouseEventWithType returned nil for {ty:?}"
+            ))
+        })
     };
     let (down_ms, up_ms) = click_settle(mode);
     let down = make(NSEventType::LeftMouseDown)?;
@@ -508,9 +540,11 @@ pub(super) fn drag_xy(
     let flags = modifier_flags(modifiers);
     let make = |ty: NSEventType, p: vs_humanize::Point| -> EngineResult<Retained<NSEvent>> {
         let loc = NSPoint::new(p.x, webview_height - p.y);
-        mouse_event(
-            ty, loc, flags, 0.0, window_number, None, 0, 1, 1.0,
-        ).ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
+        mouse_event(ty, loc, flags, 0.0, window_number, None, 0, 1, 1.0).ok_or_else(|| {
+            EngineError::Other(format!(
+                "NSEvent::mouseEventWithType returned nil for {ty:?}"
+            ))
+        })
     };
     let down = make(NSEventType::LeftMouseDown, start)?;
     set_pressed(MouseButton::Left, true);
@@ -520,7 +554,13 @@ pub(super) fn drag_xy(
         let mv = make(NSEventType::LeftMouseDragged, step.point)?;
         web_view.mouseDragged(&mv);
         if let Some((sink, mtm)) = rec {
-            sink.step(web_view, mtm, step.point.x, step.point.y, step.wait_ms as f64);
+            sink.step(
+                web_view,
+                mtm,
+                step.point.x,
+                step.point.y,
+                step.wait_ms as f64,
+            );
         }
         let _ = run_loop_until(|| false, Duration::from_millis(step.wait_ms));
     }
@@ -566,7 +606,11 @@ pub(super) fn press(
             1,
             if down { 1.0 } else { 0.0 },
         )
-        .ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))?
+        .ok_or_else(|| {
+            EngineError::Other(format!(
+                "NSEvent::mouseEventWithType returned nil for {ty:?}"
+            ))
+        })?
     };
     set_pressed(button, down);
     match (button, down) {
@@ -839,9 +883,11 @@ pub(super) fn click_with(
                 flags,
             );
         }
-        mouse_event(
-            ty, loc, flags, 0.0, window_number, None, 0, count, 1.0,
-        ).ok_or_else(|| EngineError::Other(format!("NSEvent::mouseEventWithType returned nil for {ty:?}")))
+        mouse_event(ty, loc, flags, 0.0, window_number, None, 0, count, 1.0).ok_or_else(|| {
+            EngineError::Other(format!(
+                "NSEvent::mouseEventWithType returned nil for {ty:?}"
+            ))
+        })
     };
     let (down_ms, up_ms) = click_settle(mode);
     for n in 1..=isize::from(opts.count.max(1)) {

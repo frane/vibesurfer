@@ -4,7 +4,7 @@ All notable changes to vibesurfer are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.5] - 2026-12-04
 
 ### Added
 - `vs mouse-down` / `vs mouse-up` (wire `vs_mouse_down` / `vs_mouse_up`, MCP `vs_pointer` ops `down` and `up`): press or release one button at a point, with `--button` and `--modifiers`. Moves in between drag with the button held, as Playwright's `mouse.down()`/`mouse.up()`; a held press is `click({delay})`. On macOS the page now reads `buttons` right on moves while a button is held (WebKit read the hardware state, so it was always 0). Cell `cell_mouse_down_holds_until_mouse_up`.
