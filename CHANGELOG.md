@@ -4,7 +4,7 @@ All notable changes to vibesurfer are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.3.6] - 2026-12-04
 
 ### Fixed
 - Linux: a `vs_wheel` right after a load waits for the view's next drawn frame, as macOS does since 0.3.5. The wheel could reach a page that had not drawn yet and scroll nothing.
