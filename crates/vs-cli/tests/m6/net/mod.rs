@@ -19,6 +19,7 @@ mod emulate;
 mod events;
 mod har;
 mod harness;
+mod parity;
 mod popups;
 
 use harness::{

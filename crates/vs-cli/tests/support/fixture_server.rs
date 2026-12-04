@@ -171,13 +171,8 @@ fn handle(mut req: Request) -> std::io::Result<()> {
     if path.starts_with("/static/") {
         return handle_static(req, &path);
     }
-    if path == "/missing" {
-        let resp = Response::from_string("<!doctype html><title>missing</title><p>missing</p>")
-            .with_status_code(404)
-            .with_header(header("Content-Type", "text/html; charset=utf-8"))
-            .with_header(header("X-Test", "yes"))
-            .with_header(no_store());
-        return req.respond(resp);
+    if path == "/missing" || path == "/untyped" {
+        return handle_error_page(req, &path);
     }
     if path.starts_with("/redirect-chain/") || path == "/set-cookie" {
         return handle_chain_or_cookie(req, &url, &path);
@@ -196,6 +191,23 @@ fn handle(mut req: Request) -> std::io::Result<()> {
         return serve_file(req, &candidate);
     }
     respond_text(req, 404, "text/plain", &format!("not found: {path}"))
+}
+
+/// `/missing`: an HTML 404. `/untyped`: a 500 with no Content-Type at
+/// all, like Puma's plain error pages.
+fn handle_error_page(req: Request, path: &str) -> std::io::Result<()> {
+    let resp = if path == "/untyped" {
+        Response::from_data(&b"plain error page without a type"[..])
+            .with_status_code(500)
+            .with_header(no_store())
+    } else {
+        Response::from_string("<!doctype html><title>missing</title><p>missing</p>")
+            .with_status_code(404)
+            .with_header(header("Content-Type", "text/html; charset=utf-8"))
+            .with_header(header("X-Test", "yes"))
+            .with_header(no_store())
+    };
+    req.respond(resp)
 }
 
 /// `/redirect-chain/N` redirects N-1 more times, then to /net.html;

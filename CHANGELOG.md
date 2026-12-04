@@ -6,6 +6,12 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ## [Unreleased]
 
+### Fixed
+- Intercept sessions on macOS: a form that uploads a file to a loopback server sent an empty body (`Content-Length: 0`). WebKit gives the loopback scheme handler no body when it holds a blob, so a page-side shim now sends the form's bytes ahead and the handler puts them on the form's POST; `fetch` and XHR bodies with a `Blob` or a `FormData` holding a `File` go as bytes. Cell `cell_intercept_uploads_keep_their_body`.
+- Intercept sessions on macOS: a redirect from a loopback page dropped the URL fragment (`/r#frag` ending on `/landed`, not `/landed#frag`). A `Location` without a fragment now keeps the request's, as browsers do. Cell `cell_intercept_redirect_keeps_the_fragment`.
+- Intercept sessions on macOS: a loopback document without a `Content-Type` (Puma's plain error pages) became a download instead of rendering. Such a document now gets a sniffed type (HTML, text, or binary), as the network path does. Cell `cell_intercept_untyped_document_renders`.
+- Intercept proxy: HTTPS responses failed now and then with `received plaintext buffer full` (about 3 in 8 loads of a script from cdnjs). The proxy fed rustls a whole socket read at once, which could decrypt more than rustls holds unread; it now feeds more only once the decrypted bytes are drained.
+
 ## [0.3.4] - 2026-12-03
 
 ### Changed
