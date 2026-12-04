@@ -139,7 +139,22 @@ async fn handle_connection(daemon: Arc<Daemon>, stream: Stream) -> std::io::Resu
                     outcomes.pop().map_or_else(String::new, |o| o.wire)
                 })
                 .await;
-                tracing::info!(primitive = %primitive, ok = result.is_ok(), "dispatch end");
+                // `ok` is the reply's envelope, and an error names its
+                // code: logging only that the task ran hid every `!` reply.
+                let error = result
+                    .as_ref()
+                    .ok()
+                    .and_then(|w| w.lines().find(|l| !l.starts_with('?')))
+                    .and_then(|l| l.strip_prefix('!'))
+                    .map(str::trim);
+                match error {
+                    Some(e) => {
+                        tracing::info!(primitive = %primitive, ok = false, error = %e, "dispatch end");
+                    }
+                    None => {
+                        tracing::info!(primitive = %primitive, ok = result.is_ok(), "dispatch end");
+                    }
+                }
                 result.unwrap_or_else(|join_err| {
                     tracing::error!(primitive = %primitive, error = %join_err, "dispatch panic");
                     format_error(

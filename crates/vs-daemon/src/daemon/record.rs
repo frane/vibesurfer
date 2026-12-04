@@ -130,6 +130,23 @@ impl Daemon {
     }
 }
 
+/// `rgb` (`w`x`h`, 3 bytes a pixel) fitted to `tw`x`th`: cropped or
+/// padded with black from the top-left. A recording's size is fixed by
+/// its first frame, and a frame taken after the page resized (a blank
+/// page, then the loaded one at its viewport) failed the whole video
+/// with a size mismatch.
+fn fit_rgb(rgb: &[u8], w: usize, h: usize, tw: usize, th: usize) -> Vec<u8> {
+    if (w, h) == (tw, th) {
+        return rgb.to_vec();
+    }
+    let mut out = vec![0u8; tw * th * 3];
+    let cw = w.min(tw) * 3;
+    for y in 0..h.min(th) {
+        out[y * tw * 3..y * tw * 3 + cw].copy_from_slice(&rgb[y * w * 3..y * w * 3 + cw]);
+    }
+    out
+}
+
 /// Default resting cursor position for idle frames, as a fraction of the
 /// frame. Used until the first input step reports a real position.
 fn rest_cursor(w: usize, h: usize) -> (f64, f64) {
@@ -295,9 +312,12 @@ fn record_inline(
         if cached_i != Some(src) {
             let (w, h, rgb) = vs_record::png_to_scaled_rgb(&caps[src].png, max_width)
                 .map_err(|e| e.to_string())?;
-            base = rgb;
-            bw = w;
-            bh = h;
+            // The first frame fixes the size; later ones fit it.
+            if cached_i.is_none() {
+                bw = w;
+                bh = h;
+            }
+            base = fit_rgb(&rgb, w, h, bw, bh);
             cached_i = Some(src);
         }
         let mut rgb = base.clone();
@@ -352,6 +372,7 @@ fn record_polling(
     let give_up_after = fps * 5;
     let max_frames = u64::from(fps) * 60 * 30;
     let mut frames = 0u64;
+    let mut size = (0usize, 0usize);
     while !stop.load(Ordering::Relaxed) && frames < max_frames {
         let Ok(png) = daemon.live_frame(page, max_width) else {
             misses += 1;
@@ -369,9 +390,12 @@ fn record_polling(
         if rec.is_none() {
             rec =
                 Some(vs_record::VideoRecorder::create(out, w, h, fps).map_err(|e| e.to_string())?);
+            size = (w, h);
         }
         if let Some(r) = rec.as_mut() {
-            r.push_rgb(w, h, &rgb).map_err(|e| e.to_string())?;
+            let rgb = fit_rgb(&rgb, w, h, size.0, size.1);
+            r.push_rgb(size.0, size.1, &rgb)
+                .map_err(|e| e.to_string())?;
             frames += 1;
         }
         std::thread::sleep(interval);
@@ -382,5 +406,25 @@ fn record_polling(
             Ok(out.clone())
         }
         None => Err("no frames captured".into()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::fit_rgb;
+
+    /// A frame of another size keeps its top-left pixels and pads the
+    /// rest black, so a resize mid-recording never fails the video.
+    #[test]
+    fn frames_of_another_size_fit_the_first() {
+        // 2x2 red frame into 3x1: first row's two pixels, then black.
+        let red = [255u8, 0, 0].repeat(4);
+        let out = fit_rgb(&red, 2, 2, 3, 1);
+        assert_eq!(out, [255, 0, 0, 255, 0, 0, 0, 0, 0]);
+        // 3x1 into 2x2: cropped to two pixels, second row black.
+        let row = [1u8, 2, 3, 4, 5, 6, 7, 8, 9];
+        let out = fit_rgb(&row, 3, 1, 2, 2);
+        assert_eq!(out, [1, 2, 3, 4, 5, 6, 0, 0, 0, 0, 0, 0]);
+        assert_eq!(fit_rgb(&row, 3, 1, 3, 1), row);
     }
 }

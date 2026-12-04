@@ -4,6 +4,13 @@ All notable changes to vibesurfer are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.7] - 2026-12-04
+
+### Fixed
+- A video recording survives the page changing size while it records. The first frame fixes the video's size, and a later frame of another size (a blank page, then the loaded one at its viewport) failed the whole recording at once, so `vs record stop` answered with an error and test clients got no file (Linux, where frames are polled). Frames are now cropped or padded to the first one's size.
+- `isMobile` emulation sets the right zoom when two layouts of the same page overlap. The screen width is the measured `innerWidth` times the stored zoom, and a second run that measured after the first had set its zoom, but read the zoom from before, laid a 390 px phone out 2462 px wide. Layouts now run one at a time.
+- The daemon log's `dispatch end` line reports an error reply as `ok=false` with its code. It logged `ok=true` for every reply that was produced at all, so a refused call looked like a success.
+
 ## [0.3.6] - 2026-12-04
 
 ### Fixed

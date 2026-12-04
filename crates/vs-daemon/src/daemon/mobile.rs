@@ -77,6 +77,15 @@ impl Daemon {
         handle: PageHandle,
         force: bool,
     ) -> Result<f64> {
+        // One at a time: the screen width is the measured innerWidth
+        // times the stored zoom, so a second run that measured after the
+        // first set its zoom, but read the zoom from before, set a wrong
+        // one (Go's parallel lab: a 390 px phone laid out 2462 px wide).
+        // The document-load pump and a locator click both call this.
+        static LAYOUT: std::sync::Mutex<()> = std::sync::Mutex::new(());
+        let _one = LAYOUT
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
         let Ok(EvalResult::Ok { value, .. }) = self.inner.engine.eval_js(handle, MEASURE) else {
             return Ok(self.page_zoom(session_id, page_id));
         };
