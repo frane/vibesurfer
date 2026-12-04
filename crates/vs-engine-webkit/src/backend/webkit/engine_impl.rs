@@ -63,6 +63,11 @@ impl Engine for WkBackend {
         // a viewer that saves a blob usually lives in an iframe, and
         // WKWebView has no download delegate to catch it.
         add_document_start_script(mtm, &ucc, crate::backend::common::DOWNLOAD_SHIM_JS);
+        // Proxied pages may get a loopback view later (`rebuild_view`
+        // keeps this controller), whose scheme handler drops blob bodies.
+        if proxy_port.is_some() {
+            add_document_start_script(mtm, &ucc, loopback::BODY_SHIM_JS);
+        }
         let inspector_installed = inspector_handler::install(mtm, &ucc, &inspector);
         let frames = frames::FrameList::default();
         frames::install(mtm, &ucc, &frames);
