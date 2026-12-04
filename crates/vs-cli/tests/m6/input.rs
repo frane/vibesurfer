@@ -57,21 +57,51 @@ fn cell_html5_drag_follows_the_processing_model() {
             let ev = events(&ctx, &page);
             let all = ev.join(" ");
             assert_eq!(count(&ev, "dragstart:"), 1, "{mode}: one dragstart: {all}");
-            assert!(ev[0].starts_with("dragstart:src:T"), "{mode}: trusted dragstart first: {all}");
+            assert!(
+                ev[0].starts_with("dragstart:src:T"),
+                "{mode}: trusted dragstart first: {all}"
+            );
             assert_eq!(count(&ev, "dragenter:a:"), 1, "{mode}: {all}");
-            assert!(count(&ev, "dragover:a:") >= 2, "{mode}: several dragovers: {all}");
+            assert!(
+                count(&ev, "dragover:a:") >= 2,
+                "{mode}: several dragovers: {all}"
+            );
             assert_eq!(count(&ev, "drop:a:"), 1, "{mode}: {all}");
-            assert!(ev.last().unwrap().starts_with("dragend:src:"), "{mode}: {all}");
+            assert!(
+                ev.last().unwrap().starts_with("dragend:src:"),
+                "{mode}: {all}"
+            );
             for gone in ["mousemove", "mouseup", "click"] {
-                assert_eq!(count(&ev, gone), 0, "{mode}: no {gone} during a drag: {all}");
+                assert_eq!(
+                    count(&ev, gone),
+                    0,
+                    "{mode}: no {gone} during a drag: {all}"
+                );
             }
             let drop = eval_js(&ctx, &page, "window.__drop");
-            assert!(drop.contains("\"text\":\"payload\""), "{mode}: getData: {drop}");
-            assert!(drop.contains("\"custom\":\"c\""), "{mode}: custom type: {drop}");
-            assert!(drop.contains("\"effect\":\"move\""), "{mode}: dropEffect: {drop}");
-            assert_eq!(poll(&ctx, &page, "window.__str"), "payload", "{mode}: getAsString");
+            assert!(
+                drop.contains("\"text\":\"payload\""),
+                "{mode}: getData: {drop}"
+            );
+            assert!(
+                drop.contains("\"custom\":\"c\""),
+                "{mode}: custom type: {drop}"
+            );
+            assert!(
+                drop.contains("\"effect\":\"move\""),
+                "{mode}: dropEffect: {drop}"
+            );
+            assert_eq!(
+                poll(&ctx, &page, "window.__str"),
+                "payload",
+                "{mode}: getAsString"
+            );
             assert_eq!(eval_js(&ctx, &page, "String(window.__end)"), "move");
-            assert_eq!(eval_js(&ctx, &page, "String(window.__dts.length)"), "1", "{mode}: one DataTransfer");
+            assert_eq!(
+                eval_js(&ctx, &page, "String(window.__dts.length)"),
+                "1",
+                "{mode}: one DataTransfer"
+            );
             // Protected while dragging: types show, data does not.
             assert_eq!(eval_js(&ctx, &page, "String(window.__overText)"), "");
             assert_eq!(
@@ -94,11 +124,26 @@ fn cell_html5_drag_leaves_and_skips_a_refusing_target() {
         let ev = events(&ctx, &page);
         let all = ev.join(" ");
         let pos = |p: &str| ev.iter().position(|e| e.starts_with(p));
-        let (enter_a, leave_a, enter_b) = (pos("dragenter:a:"), pos("dragleave:a:"), pos("dragenter:b:"));
-        assert!(enter_a.is_some() && leave_a > enter_a && enter_b > leave_a, "{all}");
+        let (enter_a, leave_a, enter_b) = (
+            pos("dragenter:a:"),
+            pos("dragleave:a:"),
+            pos("dragenter:b:"),
+        );
+        assert!(
+            enter_a.is_some() && leave_a > enter_a && enter_b > leave_a,
+            "{all}"
+        );
         assert!(count(&ev, "dragover:b:") >= 2, "{all}");
-        assert_eq!(count(&ev, "drop:"), 0, "no drop on a refusing target: {all}");
-        assert_eq!(ev[ev.len() - 2].split(':').take(2).collect::<Vec<_>>(), ["dragleave", "b"], "{all}");
+        assert_eq!(
+            count(&ev, "drop:"),
+            0,
+            "no drop on a refusing target: {all}"
+        );
+        assert_eq!(
+            ev[ev.len() - 2].split(':').take(2).collect::<Vec<_>>(),
+            ["dragleave", "b"],
+            "{all}"
+        );
         assert!(ev[ev.len() - 1].starts_with("dragend:src:"), "{all}");
         assert_eq!(eval_js(&ctx, &page, "String(window.__end)"), "none");
     }
@@ -111,7 +156,12 @@ fn cell_drag_holds_its_modifiers() {
     for _ in each_available_backend() {
         let ctx = TestContext::start();
         let (_s, page, _t) = open_fixture(&ctx, "/html5-dnd.html");
-        drag(&ctx, &page, (290, 90), &["-M", "robotic", "--modifiers", "shift,alt"]);
+        drag(
+            &ctx,
+            &page,
+            (290, 90),
+            &["-M", "robotic", "--modifiers", "shift,alt"],
+        );
         let ev = events(&ctx, &page);
         let all = ev.join(" ");
         for e in ["dragstart:src", "dragover:a", "drop:a", "dragend:src"] {
@@ -139,13 +189,20 @@ fn cell_mouse_down_holds_until_mouse_up() {
             assert_ok(verb, &ctx.vs(&[verb, &page, x, y, &token, "-M", "robotic"]));
         };
         press("mouse-down", "100", "260");
-        assert_ok("move", &ctx.vs(&["move-to", &page, "110", "262", "-M", "robotic"]));
+        assert_ok(
+            "move",
+            &ctx.vs(&["move-to", &page, "110", "262", "-M", "robotic"]),
+        );
         settle(100);
         let held = events(&ctx, &page);
         assert!(held.iter().any(|e| e == "mousedown:btn:T:"), "{held:?}");
         assert_eq!(count(&held, "mouseup"), 0, "no release yet: {held:?}");
         assert_eq!(count(&held, "click"), 0, "no click yet: {held:?}");
-        assert_eq!(eval_js(&ctx, &page, "String(window.__btnButtons)"), "1", "moves are drags");
+        assert_eq!(
+            eval_js(&ctx, &page, "String(window.__btnButtons)"),
+            "1",
+            "moves are drags"
+        );
         press("mouse-up", "110", "262");
         let ev = events(&ctx, &page);
         assert!(ev.iter().any(|e| e == "mouseup:btn:T:"), "{ev:?}");
@@ -154,7 +211,10 @@ fn cell_mouse_down_holds_until_mouse_up() {
         let _ = eval_js(&ctx, &page, "(window.__ev = [], 'ok')");
         press("mouse-down", "90", "90");
         for x in ["150", "220", "280", "290"] {
-            assert_ok("move", &ctx.vs(&["move-to", &page, x, "90", "-M", "robotic"]));
+            assert_ok(
+                "move",
+                &ctx.vs(&["move-to", &page, x, "90", "-M", "robotic"]),
+            );
         }
         press("mouse-up", "290", "90");
         let ev = events(&ctx, &page);
@@ -166,7 +226,10 @@ fn cell_mouse_down_holds_until_mouse_up() {
 }
 
 /// Busy threads on every core until dropped: input under load.
-struct Load(std::sync::Arc<std::sync::atomic::AtomicBool>, Vec<std::thread::JoinHandle<()>>);
+struct Load(
+    std::sync::Arc<std::sync::atomic::AtomicBool>,
+    Vec<std::thread::JoinHandle<()>>,
+);
 
 impl Load {
     fn start() -> Self {
@@ -224,28 +287,61 @@ fn cell_click_on_draggables_stays_a_click() {
                 &format!("(window.__ev = [], document.getElementById('round').textContent = 'round {round}', 'ok')"),
             );
             let t = token(&ctx);
-            assert_ok("act click",&ctx.vs(&["act", &page, &link.to_string(), "click", &t]));
-            assert_ok("click-at drg", &ctx.vs(&["click-at", &page, "120", "170", &t]));
-            assert_ok("click-at img", &ctx.vs(&["click-at", &page, "80", "280", &t]));
+            assert_ok(
+                "act click",
+                &ctx.vs(&["act", &page, &link.to_string(), "click", &t]),
+            );
+            assert_ok(
+                "click-at drg",
+                &ctx.vs(&["click-at", &page, "120", "170", &t]),
+            );
+            assert_ok(
+                "click-at img",
+                &ctx.vs(&["click-at", &page, "80", "280", &t]),
+            );
             for (x, y) in [("120", "60"), ("120", "170")] {
-                assert_ok("down", &ctx.vs(&["mouse-down", &page, x, y, &t, "-M", "robotic"]));
+                assert_ok(
+                    "down",
+                    &ctx.vs(&["mouse-down", &page, x, y, &t, "-M", "robotic"]),
+                );
                 settle(300);
-                assert_ok("up", &ctx.vs(&["mouse-up", &page, x, y, &t, "-M", "robotic"]));
+                assert_ok(
+                    "up",
+                    &ctx.vs(&["mouse-up", &page, x, y, &t, "-M", "robotic"]),
+                );
             }
             settle(100);
             let ev = events(&ctx, &page);
             let all = ev.join(" ");
-            assert_eq!(count(&ev, "dragstart"), 0, "round {round}: a click started a drag: {all}");
-            assert_eq!(count(&ev, "click:lnk"), 2, "round {round}: link clicks: {all}");
-            assert_eq!(count(&ev, "click:drg"), 2, "round {round}: draggable clicks: {all}");
-            assert_eq!(count(&ev, "click:img"), 1, "round {round}: image click: {all}");
+            assert_eq!(
+                count(&ev, "dragstart"),
+                0,
+                "round {round}: a click started a drag: {all}"
+            );
+            assert_eq!(
+                count(&ev, "click:lnk"),
+                2,
+                "round {round}: link clicks: {all}"
+            );
+            assert_eq!(
+                count(&ev, "click:drg"),
+                2,
+                "round {round}: draggable clicks: {all}"
+            );
+            assert_eq!(
+                count(&ev, "click:img"),
+                1,
+                "round {round}: image click: {all}"
+            );
         }
         drop(load);
         let _ = eval_js(&ctx, &page, "(window.__ev = [], 'ok')");
         let t = token(&ctx);
         assert_ok(
             "drag",
-            &ctx.vs(&["drag", &page, "120", "170", "400", "170", &t, "-M", "robotic"]),
+            &ctx.vs(&[
+                "drag", &page, "120", "170", "400", "170", &t, "-M", "robotic",
+            ]),
         );
         let ev = events(&ctx, &page);
         assert_eq!(count(&ev, "dragstart:drg"), 1, "a drag still drags: {ev:?}");
@@ -319,7 +415,10 @@ fn cell_drop_carries_custom_mime_types() {
         assert_eq!(body_first(&r), "accepted", "{}", r.stdout);
         let items = poll(&ctx, &page, "window.__items");
         assert_eq!(items, "text/plain=hi text/url=https://example.com/a");
-        assert_eq!(eval_js(&ctx, &page, "window.__url"), "https://example.com/a");
+        assert_eq!(
+            eval_js(&ctx, &page, "window.__url"),
+            "https://example.com/a"
+        );
         assert!(
             eval_js(&ctx, &page, "String(window.__ot)").contains("text/url"),
             "dragover lists the type"
@@ -327,11 +426,25 @@ fn cell_drop_carries_custom_mime_types() {
 
         // A custom type alone.
         let _ = eval_js(&ctx, &page, "(window.__items = null, 'ok')");
-        let r = ctx.vs(&["drop", &page, "160", "120", "--data", "text/url=https://example.com/b"]);
+        let r = ctx.vs(&[
+            "drop",
+            &page,
+            "160",
+            "120",
+            "--data",
+            "text/url=https://example.com/b",
+        ]);
         assert_ok("drop", &r);
         assert_eq!(body_first(&r), "accepted", "{}", r.stdout);
-        assert_eq!(poll(&ctx, &page, "window.__items"), "text/url=https://example.com/b");
-        assert_eq!(eval_js(&ctx, &page, "window.__types"), "text/url", "only the given type");
+        assert_eq!(
+            poll(&ctx, &page, "window.__items"),
+            "text/url=https://example.com/b"
+        );
+        assert_eq!(
+            eval_js(&ctx, &page, "window.__types"),
+            "text/url",
+            "only the given type"
+        );
     }
 }
 
@@ -365,7 +478,10 @@ fn cell_type_returns_once_keys_land() {
         let long = "the quick brown fox jumps";
         assert_ok("type", &ctx.vs(&["type", &page, long, "-M", "robotic"]));
         typed.push_str(long);
-        assert_eq!(eval_js(&ctx, &page, "document.getElementById('i').value"), typed);
+        assert_eq!(
+            eval_js(&ctx, &page, "document.getElementById('i').value"),
+            typed
+        );
         // A no-op round trip through the CLI, for scale.
         let t = Instant::now();
         let _ = eval_js(&ctx, &page, "1");
