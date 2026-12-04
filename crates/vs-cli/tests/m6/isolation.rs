@@ -250,3 +250,63 @@ fn cell_isolated_session_survives_restart() {
         eval(&d, &pd, &format!("localStorage.removeItem('{k}')"));
     }
 }
+
+/// Input to one page leaves another page's focus alone. On Linux the
+/// page windows share one X display, and typing into one took the
+/// keyboard focus from the others: their focused element got a blur
+/// (and a focus back later) that nobody asked for, which broke tests
+/// running pages side by side.
+#[test]
+fn cell_input_to_one_page_keeps_focus_in_another() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        assert_ok("session-open", &ctx.vs(&["session-open"]));
+        let page_a = body_first(&ctx.vs(&["open", &ctx.url("/static.html")]));
+        let page_b = body_first(&ctx.vs(&["open", &ctx.url("/static.html")]));
+        crate::helpers::eval_js(
+            &ctx,
+            &page_a,
+            "(function(){document.body.innerHTML='<input id=a>';var a=document.getElementById('a');window.__log=[];\
+             ['blur','focus','focusin','focusout'].forEach(function(t){a.addEventListener(t,function(){window.__log.push(t)});window.addEventListener(t,function(e){if(e.target===window)window.__log.push('window '+t)})});\
+             a.focus();window.__log=[];return 'ok'})()",
+        );
+        crate::helpers::eval_js(
+            &ctx,
+            &page_b,
+            "(function(){document.body.innerHTML='<input id=b style=\"position:fixed;left:10px;top:10px;width:200px;height:30px\">';return 'ok'})()",
+        );
+        // A page opened after A took focus maps a new window.
+        let _page_c = body_first(&ctx.vs(&["open", &ctx.url("/static.html")]));
+        let t = crate::support::token_of(&ctx.vs(&["view", &page_b]));
+        assert_ok(
+            "click-at b",
+            &ctx.vs(&[
+                "click-at",
+                &page_b,
+                "60",
+                "25",
+                &format!("--token={t}"),
+                "-M",
+                "robotic",
+            ]),
+        );
+        assert_ok(
+            "type b",
+            &ctx.vs(&["type", &page_b, "hello", "-M", "robotic"]),
+        );
+        crate::helpers::settle(300);
+        assert_eq!(
+            crate::helpers::eval_js(&ctx, &page_b, "document.getElementById('b').value"),
+            "hello"
+        );
+        assert_eq!(
+            crate::helpers::eval_js(&ctx, &page_a, "window.__log.join(',') || 'none'"),
+            "none",
+            "page A saw focus events from input to page B"
+        );
+        assert_eq!(
+            crate::helpers::eval_js(&ctx, &page_a, "document.activeElement.id"),
+            "a"
+        );
+    }
+}
