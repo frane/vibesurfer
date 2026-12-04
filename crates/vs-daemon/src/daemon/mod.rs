@@ -327,6 +327,15 @@ impl Daemon {
         }
     }
 
+    /// The session `page_id` is open in, if any.
+    pub(crate) fn session_of_page(&self, page_id: &str) -> Option<String> {
+        let sessions = self.inner.sessions.lock().expect("poisoned");
+        sessions
+            .iter()
+            .find(|(_, s)| s.pages.contains_key(page_id))
+            .map(|(sid, _)| sid.clone())
+    }
+
     fn missing_page(
         sessions: &HashMap<String, SessionState>,
         addressed: &str,

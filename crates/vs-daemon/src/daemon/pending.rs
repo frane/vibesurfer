@@ -36,6 +36,16 @@ pub struct PendingEntry {
     pub created_at: Instant,
 }
 
+/// One `vs_prompt_form` as `vs_pending_list` reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FormSummary {
+    pub id: String,
+    pub page: String,
+    /// Every field has a value; a wait collects them.
+    pub submitted: bool,
+    pub labels: Vec<String>,
+}
+
 /// How long an entry without a parked waiter may sit in the queue
 /// before it is garbage-collected. Form entries are enqueued without
 /// a waiter (the agent parks in a separate `vs_prompt_form_wait`
@@ -293,6 +303,43 @@ impl PendingQueue {
         entries
     }
 
+    /// Every live form: id, page, whether the human has submitted every
+    /// field (values waiting for `wait_form`), and its field labels in
+    /// order. A form stays listed after submit until a wait collects it,
+    /// so an agent that lost the id can still find it.
+    #[must_use]
+    pub fn forms(&self) -> Vec<FormSummary> {
+        let mut guard = self.inner.lock().unwrap();
+        Self::gc(&mut guard);
+        let mut by_form: std::collections::BTreeMap<String, Vec<(u32, String, String, bool)>> =
+            std::collections::BTreeMap::new();
+        for (e, s) in guard.values() {
+            let Some(form) = &e.form else { continue };
+            if matches!(s, FulfillState::Cancelled) {
+                continue;
+            }
+            let done = matches!(s, FulfillState::Fulfilled(_));
+            by_form.entry(form.clone()).or_default().push((
+                e.form_index,
+                e.page.clone(),
+                e.message.clone(),
+                done,
+            ));
+        }
+        by_form
+            .into_iter()
+            .map(|(id, mut fields)| {
+                fields.sort_by_key(|f| f.0);
+                FormSummary {
+                    id,
+                    page: fields.first().map(|f| f.1.clone()).unwrap_or_default(),
+                    submitted: fields.iter().all(|f| f.3),
+                    labels: fields.into_iter().map(|f| f.2).collect(),
+                }
+            })
+            .collect()
+    }
+
     /// Fulfill a pending entry with `value`. Wakes parked waiters.
     pub fn fulfill(&self, id: &str, value: String) -> bool {
         let mut guard = self.inner.lock().unwrap();
@@ -384,6 +431,28 @@ mod tests {
             form_index: idx,
             created_at: Instant::now(),
         }
+    }
+
+    /// A form stays findable by id after the human submits it, until a
+    /// wait collects it: an agent that lost the id must not strand the
+    /// values.
+    #[test]
+    fn forms_are_listed_until_collected() {
+        let q = PendingQueue::new();
+        q.enqueue(entry("a", Some("f_1"), 0));
+        q.enqueue(entry("b", Some("f_1"), 1));
+        q.enqueue(entry("c", None, 0));
+        let forms = q.forms();
+        assert_eq!(forms.len(), 1);
+        assert_eq!(forms[0].id, "f_1");
+        assert!(!forms[0].submitted);
+        assert_eq!(forms[0].labels, ["field 0", "field 1"]);
+        assert!(q.fulfill("a", "one".into()));
+        assert!(q.fulfill("b", "two".into()));
+        let forms = q.forms();
+        assert!(forms[0].submitted, "submitted forms stay listed");
+        let _ = ready(q.wait_form("f_1", Duration::from_secs(1)));
+        assert!(q.forms().is_empty(), "a collected form is gone");
     }
 
     #[test]

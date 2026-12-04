@@ -40,6 +40,13 @@ pub fn render(resp: &Response, json: bool) -> String {
         out.push('\n');
         out
     } else {
-        resp.render_wire()
+        // The wire's blank end-of-response line means nothing in a
+        // terminal or a pipe, and it made `vs open URL | tail -1` print
+        // an empty line instead of the page id.
+        let mut out = resp.render_wire();
+        if out.ends_with("\n\n") {
+            out.pop();
+        }
+        out
     }
 }

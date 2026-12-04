@@ -266,6 +266,18 @@ pub(super) fn handle_pending_list(daemon: &Daemon, _req: &Request) -> String {
             e.message
         );
     }
+    // Then one line per form, so a lost form id can be found again:
+    // `form\t<id>\t<page>\t<pending|submitted>\t<label>, <label>...`.
+    for f in daemon.pending_forms() {
+        let _ = writeln!(
+            body,
+            "form\t{}\t{}\t{}\t{}",
+            f.id,
+            f.page,
+            if f.submitted { "submitted" } else { "pending" },
+            f.labels.join(", ")
+        );
+    }
     format!(
         "{}{}",
         ResponseHead::ok(StateToken([0u8; 8])).encode(),

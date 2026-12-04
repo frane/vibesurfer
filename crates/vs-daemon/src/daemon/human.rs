@@ -238,6 +238,14 @@ impl Daemon {
         let held = values.clone();
         let mut token: Option<StateToken> = None;
         for (entry, value) in values {
+            // Fill in the session the page lives in. The form was made
+            // for that page; the waiter may be another client (an MCP
+            // server parking on a form the CLI made) with a session of
+            // its own, and filling there failed with NOT_FOUND.
+            let session_id = self
+                .session_of_page(&entry.page)
+                .unwrap_or_else(|| session_id.to_string());
+            let session_id = session_id.as_str();
             let before_token: StateToken = match token {
                 // Subsequent fields chain off the previous fill, which
                 // is the write this one is genuinely sequenced after.
@@ -298,6 +306,12 @@ impl Daemon {
     #[must_use]
     pub fn pending_list(&self) -> Vec<pending::PendingEntry> {
         self.inner.pending.list()
+    }
+
+    /// Live `vs_prompt_form` forms, submitted or not.
+    #[must_use]
+    pub fn pending_forms(&self) -> Vec<pending::FormSummary> {
+        self.inner.pending.forms()
     }
 
     /// Fulfill a pending prompt entry with `value`. Returns `true` if

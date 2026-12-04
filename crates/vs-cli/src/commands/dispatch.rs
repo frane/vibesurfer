@@ -657,7 +657,8 @@ fn run_pending_fulfill(client: &mut Client, id: Option<String>) -> Result<Respon
             .body
             .iter()
             .filter_map(|l| l.split('\t').next())
-            .filter(|s| !s.is_empty())
+            // `form` lines summarise forms; their fields are listed too.
+            .filter(|s| !s.is_empty() && *s != "form")
             .collect();
         match ids.len() {
             0 => anyhow::bail!("no pending entries to fulfill"),
