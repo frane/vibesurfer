@@ -363,8 +363,13 @@ fn cell_status_url_follows_in_page_navigation() {
             &page,
             "(function(){location.href='/static.html?moved=1';return 1})()",
         );
-        settle(1500);
-        let r = ctx.vs(&["status"]);
+        // Poll: on a loaded machine the navigation can take seconds.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(15);
+        let mut r = ctx.vs(&["status"]);
+        while !r.stdout.contains("static.html?moved=1") && std::time::Instant::now() < deadline {
+            settle(250);
+            r = ctx.vs(&["status"]);
+        }
         assert_ok("status", &r);
         assert!(
             r.stdout.contains("static.html?moved=1"),

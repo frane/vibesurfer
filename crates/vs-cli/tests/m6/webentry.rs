@@ -182,17 +182,16 @@ fn cell_prompt_form_browser_flow() {
     }
 }
 
-/// A fill that fails after the human has typed must not destroy what
-/// they typed.
+/// A wait from another session still fills the form's page.
 ///
-/// `wait_form` takes the form out of the queue before the fills run,
-/// so a failing fill used to take the values with it: the human's
-/// password was gone, and the agent's retry was told the form was
-/// unknown. Here the first wait is misaddressed on purpose; the
-/// second one, addressed correctly, still lands the value without the
-/// human touching anything.
+/// The form was made for one page, and the person typed for that page.
+/// The waiter can be another client (an MCP server waiting on a form
+/// the CLI made) with a session of its own; filling in the waiter's
+/// session failed with `NOT_FOUND` and left the values stranded. That
+/// values survive a fill that does fail is covered by the pending
+/// queue's `restored_form_is_collectable_again`.
 #[test]
-fn cell_prompt_form_survives_a_failed_fill() {
+fn cell_prompt_form_fills_its_page_from_any_session() {
     for _ in each_available_backend() {
         let ctx = TestContext::start();
         let (session, page, _t) = open_fixture(&ctx, "/form.html");
@@ -231,31 +230,18 @@ fn cell_prompt_form_survives_a_failed_fill() {
         let (status, _) = http(&url, "POST", Some(&format!("{id}=user%40example.com")));
         assert!(status.contains("200"), "POST form: {status}");
 
-        // The agent addresses the wrong session. The fill fails.
+        // The waiter names a session that is not the page's.
         let r = ctx.vs(&[
             "prompt-form-wait",
             &form_id,
             "--session=s_definitely_not_a_session",
-            "--timeout-ms=5000",
-        ]);
-        assert!(
-            !r.stdout.contains("unknown"),
-            "a failed fill must not report the form as unknown: {:?}",
-            r.stdout
-        );
-
-        // Addressed correctly, the same values still fill the field.
-        let r = ctx.vs(&[
-            "prompt-form-wait",
-            &form_id,
-            &format!("--session={session}"),
             "--timeout-ms=15000",
         ]);
-        assert_ok("prompt-form wait after a failed fill", &r);
+        assert_ok("prompt-form wait from another session", &r);
         let email = eval_js(&ctx, &page, "document.getElementById('email').value");
         assert!(
             email.contains("user@example.com"),
-            "value survived the failed fill, got {email:?}"
+            "the page's field was filled, got {email:?} (session {session})"
         );
     }
 }
@@ -316,8 +302,14 @@ fn cell_prompt_form_link_is_scoped_to_its_form() {
         // and the id reads as cancelled instead of still waiting.
         let r = ctx.vs(&["pending", "list"]);
         assert_ok("pending list", &r);
-        let rows = body_rest(&r).lines().filter(|l| !l.is_empty()).count();
-        assert_eq!(rows, 2, "only the live form is queued:\n{}", body_rest(&r));
+        let body = body_rest(&r);
+        let rows = body
+            .lines()
+            .filter(|l| !l.is_empty() && !l.starts_with("form\t"))
+            .count();
+        assert_eq!(rows, 2, "only the live form is queued:\n{body}");
+        let forms = body.lines().filter(|l| l.starts_with("form\t")).count();
+        assert_eq!(forms, 1, "one form line, the live one:\n{body}");
         let (_, html) = http(&first, "GET", None);
         assert!(
             html.contains("No input is currently requested"),
