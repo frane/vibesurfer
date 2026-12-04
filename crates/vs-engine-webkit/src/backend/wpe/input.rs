@@ -329,6 +329,22 @@ pub(super) fn cursor_press_release(
 /// click WebKit's handler takes as the exact turn (see `wpe_wheel`),
 /// with the XTest step as the fallback when that hook is not in place;
 /// the portal's axis events are exact already.
+/// Wait for the view's next drawn frame, at most 500 ms. A wheel sent
+/// right after a load could reach a page that had not drawn yet and
+/// scroll nothing (Linux CI, the Ruby lab); macOS waits for its next
+/// presentation update the same way.
+fn wait_for_frame(web_view: &webkit6::WebView) {
+    use std::cell::Cell;
+    use std::rc::Rc;
+    let drawn = Rc::new(Cell::new(false));
+    let flag = drawn.clone();
+    let _id = web_view.add_tick_callback(move |_, _| {
+        flag.set(true);
+        gtk::glib::ControlFlow::Break
+    });
+    let _ = run_loop_until(|| drawn.get(), Duration::from_millis(500));
+}
+
 pub(super) fn wheel(
     dispatcher: &dyn crate::backend::wpe_input::InputDispatcher,
     web_view: &webkit6::WebView,
@@ -337,6 +353,7 @@ pub(super) fn wheel(
     dy: f64,
 ) -> EngineResult<()> {
     use crate::backend::wpe_input::InputEvent;
+    wait_for_frame(web_view);
     let event = if dispatcher.backend_name() == "xtest" {
         crate::backend::wpe_wheel::arm(dx, dy, (web_view.width(), web_view.height()));
         InputEvent::Wheel {

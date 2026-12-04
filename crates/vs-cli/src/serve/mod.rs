@@ -92,7 +92,8 @@ pub fn run_stop(paths: &DaemonPaths) -> Result<()> {
     let alive = || unsafe { libc::kill(pid, 0) } == 0;
     #[cfg(windows)]
     let alive = || false;
-    for _ in 0..50 {
+    // A daemon with many live pages takes a while to tear them down.
+    for _ in 0..300 {
         if !socket.exists() && !alive() {
             eprintln!("daemon stopped (pid {pid})");
             return Ok(());
@@ -100,7 +101,7 @@ pub fn run_stop(paths: &DaemonPaths) -> Result<()> {
         std::thread::sleep(std::time::Duration::from_millis(100));
     }
     Err(anyhow::anyhow!(
-        "daemon (pid {pid}) did not exit within 5s; socket still present at {}",
+        "daemon (pid {pid}) did not exit within 30s; socket still present at {}",
         socket.display()
     ))
 }

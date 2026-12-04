@@ -4,6 +4,13 @@ All notable changes to vibesurfer are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- Linux: a `vs_wheel` right after a load waits for the view's next drawn frame, as macOS does since 0.3.5. The wheel could reach a page that had not drawn yet and scroll nothing.
+- `vs record stop` keeps trying to capture the page for up to 5 s when a short recording on a busy machine got no frame in (it tried for 1 s), and its error now names why the capture failed instead of only "no frames captured".
+- `vs serve --stop` waits up to 30 s for the daemon to exit. A daemon with many live pages took longer than 5 s, and the command reported a failure for a stop that then completed.
+
 ## [0.3.5] - 2026-12-04
 
 ### Added
