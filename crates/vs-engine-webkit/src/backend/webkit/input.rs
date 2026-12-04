@@ -672,8 +672,7 @@ pub(super) fn wait_landed(
 /// The longest a release waits for the page to see its mouseup.
 pub(super) const RELEASE_LAND_BUDGET: Duration = Duration::from_millis(500);
 
-/// The longest typing waits for its last keyup to reach the page.
-const KEYS_LAND_BUDGET: Duration = Duration::from_secs(1);
+use crate::backend::common::keys_land_budget;
 
 /// Type `text` into the focused element with trusted per-character
 /// key events. Each char becomes a KeyDown+KeyUp NSEvent whose
@@ -756,7 +755,7 @@ pub(super) fn type_text(
         base.as_ref(),
         keys,
         0,
-        KEYS_LAND_BUDGET,
+        keys_land_budget(keys),
         Duration::from_millis(150),
     );
     Ok(())

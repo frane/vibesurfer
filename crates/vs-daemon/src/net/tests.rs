@@ -358,7 +358,7 @@ impl TestCa {
     }
 
     fn server_config(&self) -> Arc<rustls::ServerConfig> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(crate::net::tls::provider::default_provider());
         Arc::new(
             rustls::ServerConfig::builder_with_provider(provider)
                 .with_safe_default_protocol_versions()
@@ -396,7 +396,7 @@ fn connect_tls(net: &SessionNet, mitm: &Mitm, host: &str, port: u16) -> TlsConn 
     c.read_line(&mut line).unwrap();
     let mut roots = rustls::RootCertStore::empty();
     roots.add(mitm.ca_der().to_vec().into()).unwrap();
-    let provider = Arc::new(rustls::crypto::ring::default_provider());
+    let provider = Arc::new(crate::net::tls::provider::default_provider());
     let config = rustls::ClientConfig::builder_with_provider(provider)
         .with_safe_default_protocol_versions()
         .unwrap()

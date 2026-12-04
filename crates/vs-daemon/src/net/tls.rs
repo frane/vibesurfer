@@ -23,7 +23,17 @@ use rcgen::{
     BasicConstraints, CertificateParams, DistinguishedName, DnType, ExtendedKeyUsagePurpose, IsCa,
     Issuer, KeyPair, KeyUsagePurpose,
 };
-use rustls::crypto::ring as provider;
+/// rustls' ring provider. rustls 0.23.48 deprecates it for lacking
+/// post-quantum key exchange and points to aws-lc-rs, which needs a C
+/// toolchain and CMake to build: `cargo install vibesurfer` and the
+/// Windows build would gain both. This proxy serves a local test
+/// browser, so ring stays.
+pub(crate) mod provider {
+    #[allow(deprecated)]
+    pub fn default_provider() -> rustls::crypto::CryptoProvider {
+        rustls::crypto::ring::default_provider()
+    }
+}
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
 use rustls::server::{ClientHello, ResolvesServerCert, StoresServerSessions};

@@ -671,7 +671,7 @@ impl Engine for WpeBackend {
                 base.as_ref(),
                 keys,
                 0,
-                Duration::from_secs(1),
+                crate::backend::common::keys_land_budget(keys),
                 Duration::from_millis(150),
             );
         };

@@ -40,6 +40,9 @@ impl HitServer {
         let dir = tempfile::tempdir().unwrap();
         let pem = dir.path().join("upstream-ca.pem");
         std::fs::write(&pem, ca.pem()).unwrap();
+        // ring is deprecated from rustls 0.23.48 (no post-quantum); fine
+        // for a test server, and it keeps the C toolchain out.
+        #[allow(deprecated)]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let config = rustls::ServerConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()

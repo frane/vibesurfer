@@ -164,11 +164,13 @@ pub(crate) fn wait_input_landed(
 ) -> bool {
     let deadline = std::time::Instant::now() + budget;
     loop {
+        // A read that fails (an eval that timed out on a loaded machine)
+        // says nothing; the base read already showed the shim is there,
+        // so ask again rather than take it as landed.
         let now = eval(INPUT_COUNTS_JS).and_then(|r| InputCounts::parse(&r));
-        let landed = match now {
-            None => true,
-            Some(n) => n.doc != base.doc || (n.keys >= base.keys + keys && n.ups >= base.ups + ups),
-        };
+        let landed = now.is_some_and(|n| {
+            n.doc != base.doc || (n.keys >= base.keys + keys && n.ups >= base.ups + ups)
+        });
         if landed {
             return true;
         }
@@ -177,6 +179,14 @@ pub(crate) fn wait_input_landed(
         }
         pause(std::time::Duration::from_millis(2));
     }
+}
+
+/// The longest typing waits for its last keyup to reach the page: a
+/// second, plus 100 ms a key, at most 10 s. A flat second was short
+/// for a long text on a slow runner (CI mac returned five keys early).
+#[cfg(not(windows))]
+pub(crate) fn keys_land_budget(keys: u64) -> std::time::Duration {
+    std::time::Duration::from_millis((1000 + 100 * keys).min(10_000))
 }
 
 /// Milliseconds between keys when typing carefully.
@@ -298,6 +308,22 @@ mod tests {
             Duration::from_millis(20),
         );
         assert!(!never);
+        // A failed read is not "landed": the wait goes on to the count.
+        let mut flaky = vec![None, None, Some("4,1,abc".to_string())].into_iter();
+        let mut reads = 0;
+        let waited = wait_input_landed(
+            |_| {
+                reads += 1;
+                flaky.next().flatten()
+            },
+            |_| {},
+            &base,
+            1,
+            0,
+            Duration::from_secs(1),
+        );
+        assert!(waited);
+        assert_eq!(reads, 3, "kept reading past the failed reads");
     }
 
     #[test]
