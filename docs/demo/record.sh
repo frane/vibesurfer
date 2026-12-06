@@ -53,7 +53,7 @@ SHIM
     done
     read -r page session <<<"$row"
     python3 -c 'import time; print(time.time())' > "$D/out/rec_start"
-    "$VS_BIN" --home "$H" record start "$page" -S "$session" --width 900 >/dev/null
+    "$VS_BIN" --home "$H" record start "$page" -S "$session" --width 1020 >/dev/null
     echo "$page $session" > "$D/out/rec_page"
   ) &
   WATCH=$!
@@ -123,17 +123,21 @@ for l in lines[1:]:
     out.append(json.dumps(e))
 open(dst, "w").write("\n".join(out) + "\n")
 PY
-agg --theme monokai --font-size 15 --idle-time-limit 1000 "$D/out/terminal.cast" "$D/out/terminal.gif"
+agg --theme monokai --font-size 22 --idle-time-limit 1000 "$D/out/terminal.cast" "$D/out/terminal.gif"
 
-# The page recording starts when Claude opens the page: an empty panel
-# until then, so both sides share one clock; crop Claude Code's
-# footer rows (mode line), then play the pair at 2x.
+# One 16:9 frame (1920x1080) on the terminal's background: the terminal
+# on the left at full height (Claude Code's footer rows cropped), the
+# page on the right, 1020 px wide and centred. The page recording starts
+# when Claude opens the page, so it is padded with an empty panel until
+# then and both sides share one clock. Played at 2x.
 offset=$(echo "$(cat "$D/out/rec_start") - $(cat "$D/out/claude_start") - $cut" | bc)
 ffmpeg -y -loglevel error -i "$D/out/terminal.gif" -i "$D/out/page.mp4" -filter_complex "\
-[0:v]crop=iw:ih*31/34:0:0,scale=-2:640,setpts=PTS-STARTPTS,fps=20[t];\
-[1:v]tpad=start_duration=${offset}:color=0x272822,scale=-2:640,fps=20[p];\
-[t][p]hstack=inputs=2:shortest=1,setpts=PTS/2[v]" \
+color=c=0x272822:s=1920x1080:r=20[bg];\
+[0:v]crop=iw:ih*37/40:0:0,scale=-2:1040,setpts=PTS-STARTPTS,fps=20[t];\
+[1:v]crop=iw*0.86:ih:iw*0.07:0,tpad=start_duration=${offset}:color=0x272822,scale=1020:-2,fps=20[p];\
+[bg][t]overlay=x=20:y=20:shortest=1[a];\
+[a][p]overlay=x=W-w-20:y=(H-h)/2:shortest=1,setpts=PTS/2[v]" \
   -map "[v]" -c:v libx264 -pix_fmt yuv420p -movflags +faststart docs/demo.mp4
-ffmpeg -y -loglevel error -i docs/demo.mp4 -vf "fps=10,scale=1100:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[pal];[b][pal]paletteuse=dither=bayer" docs/demo.gif
+ffmpeg -y -loglevel error -i docs/demo.mp4 -vf "fps=10,scale=1280:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=128[pal];[b][pal]paletteuse=dither=bayer" docs/demo.gif
 
 echo "wrote docs/demo.mp4 and docs/demo.gif ($(du -h docs/demo.gif | cut -f1)); raw files in $D/out"

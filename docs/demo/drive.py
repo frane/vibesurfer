@@ -14,7 +14,9 @@ import time
 
 cast, prompt = sys.argv[1], sys.argv[2]
 cmd = sys.argv[sys.argv.index("--") + 1 :]
-COLS, ROWS = 100, 34
+# Narrow and tall, so the terminal fills the left of a 16:9 frame with
+# text large enough to read; the page takes the right.
+COLS, ROWS = 64, 40
 
 pid, fd = pty.fork()
 if pid == 0:
