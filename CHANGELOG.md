@@ -8,7 +8,7 @@ All notable changes to vibesurfer are recorded here. The format follows
 
 ### Fixed
 - Windows: opening a page no longer holds up every other call. Starting a page's browser and controller takes seconds on a busy machine, and the engine thread waited it out, so calls on other pages queued behind it: on CI, four pages opening at once stalled a locator for 23 s and timed a test out. An open now finishes between other calls, as on Linux.
-- Linux: opening a page leaves the focus of the other pages alone. The new page's window took the display's input focus, and the element focused in the page that had it got a `blur`, so tests running side by side saw focus they set disappear. Cell `cell_new_page_keeps_focus_in_the_newest_page`.
+- Linux and Windows: opening a page leaves the focus of the other pages alone. The new page took the input focus (on Linux its window took the display's, on Windows the web view moved the native focus to itself), and the element focused in the page that had it got a `blur`, so tests running side by side saw focus they set disappear. Windows pages now count as focused through Chromium's focus emulation instead. Cell `cell_new_page_keeps_focus_in_the_newest_page`.
 
 ## [0.3.7] - 2026-12-04
 

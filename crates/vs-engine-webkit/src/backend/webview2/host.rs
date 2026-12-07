@@ -7,7 +7,7 @@ use crate::backend::native_download::SharedDownloads;
 use webview2_com::Microsoft::Web::WebView2::Win32::{
     ICoreWebView2, ICoreWebView2CompositionController, ICoreWebView2Controller,
     ICoreWebView2ControllerOptions, ICoreWebView2Environment, ICoreWebView2Environment10,
-    ICoreWebView2Environment3, COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC,
+    ICoreWebView2Environment3,
 };
 use webview2_com::{
     take_pwstr, CreateCoreWebView2CompositionControllerCompletedHandler, FrameCreatedEventHandler,
@@ -24,7 +24,7 @@ use crate::backend::inspector_bridge::InspectorSlots;
 use crate::engine::{EngineError, EngineResult, PageHandle};
 
 use super::capture::{install_download_capture, install_response_capture};
-use super::script::{add_init_script, install_inspector, without_waiting};
+use super::script::{add_init_script, call_cdp, install_inspector, without_waiting};
 use super::{new_host_hwnd, HostWindow, Popups, ViewOrigin, W2Page};
 
 /// Controller options for an isolated session: InPrivate, with a
@@ -165,15 +165,22 @@ pub(super) fn host_view(
     // composition = continuous frames, nothing shown on screen.
     unsafe { controller.SetIsVisible(true) }
         .map_err(|e| EngineError::Other(format!("SetIsVisible: {e}")))?;
-    // Give the page focus. Without it `document.hasFocus()` is false and
-    // the page behaves as a backgrounded tab (`autofocus`,
-    // `:focus-visible`, IME). Not fatal if it fails.
-    if let Err(e) = unsafe { controller.MoveFocus(COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC) } {
-        eprintln!("vs: MoveFocus failed ({e:?}); document.hasFocus() will be false");
-    }
-
     let web_view: ICoreWebView2 = unsafe { controller.CoreWebView2() }
         .map_err(|e| EngineError::Other(format!("CoreWebView2: {e}")))?;
+
+    // Every page behaves as focused. Without it `document.hasFocus()` is
+    // false and the page behaves as a backgrounded tab (`autofocus`,
+    // `:focus-visible`, IME). Moving the native focus here instead took
+    // it from the page that had it, whose focused element got a blur.
+    // Input does not need it: keys go through DevTools, the mouse
+    // through `SendMouseInput`. Not fatal if it fails.
+    if let Err(e) = call_cdp(
+        &web_view,
+        "Emulation.setFocusEmulationEnabled",
+        r#"{"enabled":true}"#,
+    ) {
+        eprintln!("vs: focus emulation failed ({e:?}); document.hasFocus() will be false");
+    }
 
     // Deliberately no User-Agent override: WebView2 is Chromium, and a
     // UA that disagrees with the engine underneath is the loudest
