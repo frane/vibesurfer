@@ -152,17 +152,17 @@ pub fn run(args: &ServeArgs) -> Result<()> {
         // Drain pending messages (WebView2 callback completions arrive
         // this way), then wait rather than spin.
         let mut msg = MSG::default();
-        let mut dispatched = false;
+        let mut got_messages = false;
         unsafe {
             while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&raw const msg);
                 DispatchMessageW(&raw const msg);
-                dispatched = true;
+                got_messages = true;
             }
         }
         // A message may have been the completion a pending call waits
         // for (an `open` finishing): look in on it before sleeping.
-        if dispatched && dispatcher.has_pending() {
+        if got_messages && dispatcher.has_pending() {
             continue;
         }
         // `MsgWaitForMultipleObjectsEx` sleeps until a message arrives
