@@ -17,53 +17,142 @@ use windows::Win32::Foundation::HWND;
 use crate::engine::{DataStore, EngineError, EngineResult};
 
 use super::host::{isolated_controller_options, proxied_user_data_dir};
-use super::wait::{failed, run_async, SETUP_BUDGET};
+use super::wait::{failed, start_async, Pending, SETUP_BUDGET};
 use super::Webview2Backend;
 
+/// A page's browser being started: the environment, if none is kept
+/// for its store, then the composition controller. Polled by
+/// [`Webview2Backend::launch_poll`] between engine jobs; a cold browser
+/// process takes seconds to start, all of it idle on this thread.
+pub(super) struct Launching {
+    key: Option<String>,
+    store: DataStore,
+    parent: HWND,
+    /// [`Webview2Backend::forgets`] when this launch started.
+    forgets: u64,
+    stage: Stage,
+}
+
+enum Stage {
+    Environment(Pending<ICoreWebView2Environment>),
+    Controller {
+        environment: ICoreWebView2Environment,
+        /// False for a kept environment: should its controller fail
+        /// (its browser process is gone), it is replaced once.
+        fresh: bool,
+        pending: Pending<ICoreWebView2CompositionController>,
+    },
+}
+
 impl Webview2Backend {
-    /// The environment and a new composition controller on `parent` for
-    /// a page of `store`.
+    /// Start the environment and a new composition controller on
+    /// `parent` for a page of `store`.
     ///
     /// Environments are kept: creating one per page made every `open`
     /// pay for it again, and pages of one user data folder share a
-    /// browser process anyway. Should a kept one fail (its browser
-    /// process is gone), it is replaced once.
-    pub(super) fn launch(
+    /// browser process anyway.
+    pub(super) fn launch_start(
         &mut self,
         store: &DataStore,
         parent: HWND,
-    ) -> EngineResult<(ICoreWebView2Environment, ICoreWebView2CompositionController)> {
+    ) -> EngineResult<Launching> {
         let key = match store {
             DataStore::Proxied { key, .. } => Some(key.clone()),
             _ => None,
         };
-        if let Some(environment) = self.environments.get(&key).cloned() {
-            if let Ok(controller) = create_controller(&environment, store, parent) {
-                return Ok((environment, controller));
+        let stage = match self.environments.get(&key).cloned() {
+            Some(environment) => {
+                if let Ok(pending) = create_controller(&environment, store, parent) {
+                    Stage::Controller {
+                        environment,
+                        fresh: false,
+                        pending,
+                    }
+                } else {
+                    self.environments.remove(&key);
+                    Stage::Environment(create_environment(store)?)
+                }
             }
-            self.environments.remove(&key);
+            None => Stage::Environment(create_environment(store)?),
+        };
+        Ok(Launching {
+            key,
+            store: store.clone(),
+            parent,
+            forgets: self.forgets,
+            stage,
+        })
+    }
+
+    /// The environment and controller once `l` is done, `None` while it
+    /// runs.
+    pub(super) fn launch_poll(
+        &mut self,
+        l: &mut Launching,
+    ) -> Option<EngineResult<(ICoreWebView2Environment, ICoreWebView2CompositionController)>> {
+        loop {
+            match &mut l.stage {
+                Stage::Environment(pending) => {
+                    let environment = match pending.poll()? {
+                        Ok(e) => e,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    // Another open of the same store may have kept one
+                    // meanwhile; either serves. A proxied session closed
+                    // while this ran must not get one back: its browser
+                    // process would outlive it.
+                    if l.key.is_none() || self.forgets == l.forgets {
+                        self.environments
+                            .entry(l.key.clone())
+                            .or_insert_with(|| environment.clone());
+                    }
+                    let pending = match create_controller(&environment, &l.store, l.parent) {
+                        Ok(p) => p,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    l.stage = Stage::Controller {
+                        environment,
+                        fresh: true,
+                        pending,
+                    };
+                }
+                Stage::Controller {
+                    environment,
+                    fresh,
+                    pending,
+                } => match pending.poll()? {
+                    Ok(controller) => return Some(Ok((environment.clone(), controller))),
+                    Err(e) if *fresh => return Some(Err(e)),
+                    Err(_) => {
+                        if self.environments.get(&l.key) == Some(&*environment) {
+                            self.environments.remove(&l.key);
+                        }
+                        l.stage = match create_environment(&l.store) {
+                            Ok(p) => Stage::Environment(p),
+                            Err(e) => return Some(Err(e)),
+                        };
+                    }
+                },
+            }
         }
-        let environment = create_environment(store)?;
-        let controller = create_controller(&environment, store, parent)?;
-        self.environments.insert(key, environment.clone());
-        Ok((environment, controller))
     }
 
     /// Release a proxied session's environment, so its browser process
     /// ends with its last page.
     pub(super) fn forget_environment(&mut self, key: &str) {
+        self.forgets += 1;
         self.environments.remove(&Some(key.to_string()));
     }
 }
 
-/// The environment for a page of `store`.
+/// Start the environment for a page of `store`.
 ///
 /// A proxied session needs its own browser process: proxy flags are
 /// browser arguments, and every environment on one user data folder
 /// must pass the same ones. So it gets a per-session folder under the
 /// temp dir. `<-loopback>` stops Chromium's implicit loopback bypass, so
 /// local test servers are proxied too.
-fn create_environment(store: &DataStore) -> EngineResult<ICoreWebView2Environment> {
+fn create_environment(store: &DataStore) -> EngineResult<Pending<ICoreWebView2Environment>> {
     let proxied = match store {
         DataStore::Proxied {
             key,
@@ -73,7 +162,7 @@ fn create_environment(store: &DataStore) -> EngineResult<ICoreWebView2Environmen
         } => Some((proxied_user_data_dir(key), *port, spki_pins.clone())),
         _ => None,
     };
-    run_async(
+    start_async(
         "CreateCoreWebView2Environment",
         SETUP_BUDGET,
         |tx| {
@@ -110,7 +199,7 @@ fn create_environment(store: &DataStore) -> EngineResult<ICoreWebView2Environmen
     )
 }
 
-/// A composition controller on `parent`.
+/// Start a composition controller on `parent`.
 ///
 /// The regular `CreateCoreWebView2Controller` has no input-injection
 /// API; `CompositionController` is the variant Microsoft documents for
@@ -122,7 +211,7 @@ fn create_controller(
     environment: &ICoreWebView2Environment,
     store: &DataStore,
     parent: HWND,
-) -> EngineResult<ICoreWebView2CompositionController> {
+) -> EngineResult<Pending<ICoreWebView2CompositionController>> {
     let env3: ICoreWebView2Environment3 = environment
         .cast()
         .map_err(|e| EngineError::Other(format!("cast Environment3: {e}")))?;
@@ -130,7 +219,7 @@ fn create_controller(
         .key()
         .map(|key| isolated_controller_options(environment, key))
         .transpose()?;
-    run_async(
+    start_async(
         "CreateCoreWebView2CompositionController",
         SETUP_BUDGET,
         |tx| {

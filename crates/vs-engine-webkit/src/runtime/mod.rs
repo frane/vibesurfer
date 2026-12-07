@@ -645,6 +645,14 @@ impl MainThreadDispatcher {
         }
     }
 
+    /// True while a call is pending (see [`Engine::open_start`]): the
+    /// host loop should come back soon rather than sleep long, since a
+    /// pending call can also finish by running out of time.
+    #[must_use]
+    pub fn has_pending(&self) -> bool {
+        !self.waiters.is_empty()
+    }
+
     /// Block until a job arrives or the channel is closed; execute one
     /// job. Returns `Ok(true)` after running, `Err(())` on closed.
     pub fn tick_blocking(&mut self) -> Result<bool, ()> {

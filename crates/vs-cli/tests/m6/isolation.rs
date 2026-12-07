@@ -251,6 +251,38 @@ fn cell_isolated_session_survives_restart() {
     }
 }
 
+/// Opening a page leaves the newest page's focus alone. Focus is set in
+/// the page opened last, whose window is the one a new window would
+/// take the display's focus from; the element must see no blur.
+#[test]
+fn cell_new_page_keeps_focus_in_the_newest_page() {
+    for _ in each_available_backend() {
+        let ctx = TestContext::start();
+        assert_ok("session-open", &ctx.vs(&["session-open"]));
+        let _first = body_first(&ctx.vs(&["open", &ctx.url("/static.html")]));
+        let page_a = body_first(&ctx.vs(&["open", &ctx.url("/static.html")]));
+        crate::helpers::eval_js(
+            &ctx,
+            &page_a,
+            "(function(){document.body.innerHTML='<input id=a>';var a=document.getElementById('a');window.__log=[];\
+             ['blur','focus'].forEach(function(t){a.addEventListener(t,function(){window.__log.push(t)})});\
+             a.focus();return 'ok'})()",
+        );
+        crate::helpers::settle(300);
+        let _page_c = body_first(&ctx.vs(&["open", &ctx.url("/static.html")]));
+        crate::helpers::settle(300);
+        assert_eq!(
+            crate::helpers::eval_js(&ctx, &page_a, "window.__log.join(',')"),
+            "focus",
+            "page A's input lost focus when page C opened"
+        );
+        assert_eq!(
+            crate::helpers::eval_js(&ctx, &page_a, "document.activeElement.id"),
+            "a"
+        );
+    }
+}
+
 /// Input to one page leaves another page's focus alone. On Linux the
 /// page windows share one X display, and typing into one took the
 /// keyboard focus from the others: their focused element got a blur

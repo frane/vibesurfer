@@ -152,19 +152,30 @@ pub fn run(args: &ServeArgs) -> Result<()> {
         // Drain pending messages (WebView2 callback completions arrive
         // this way), then wait rather than spin.
         let mut msg = MSG::default();
+        let mut dispatched = false;
         unsafe {
             while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
                 let _ = TranslateMessage(&raw const msg);
                 DispatchMessageW(&raw const msg);
+                dispatched = true;
             }
-            // `MsgWaitForMultipleObjectsEx` sleeps until a message
-            // arrives or the timeout expires. A worker queueing an
-            // engine job posts WM_NULL to this thread (see the waker
-            // installed above), which counts as a message and returns
-            // us immediately — so the 250ms is a staleness backstop,
-            // not the pickup path. The old unconditional 10ms sleep
-            // was 100 wakeups/sec on an idle daemon.
-            MsgWaitForMultipleObjectsEx(None, 250, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+        // A message may have been the completion a pending call waits
+        // for (an `open` finishing): look in on it before sleeping.
+        if dispatched && dispatcher.has_pending() {
+            continue;
+        }
+        // `MsgWaitForMultipleObjectsEx` sleeps until a message arrives
+        // or the timeout expires. A worker queueing an engine job posts
+        // WM_NULL to this thread (see the waker installed above), which
+        // counts as a message and returns us immediately — so the
+        // timeout is a staleness backstop, not the pickup path. It is
+        // short while a call is pending, which can also end by running
+        // out of time. The old unconditional 10ms sleep was 100
+        // wakeups/sec on an idle daemon.
+        let wait_ms = if dispatcher.has_pending() { 20 } else { 250 };
+        unsafe {
+            MsgWaitForMultipleObjectsEx(None, wait_ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
         }
     }
 

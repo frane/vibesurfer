@@ -76,6 +76,27 @@ pub(in crate::backend) fn pump_until<T>(
     }
 }
 
+/// Dispatch the window messages that are waiting, or, with none, sleep
+/// until one arrives or `max` passes. One round of a caller's own poll
+/// loop.
+pub(in crate::backend) fn pump_for(max: Duration) {
+    let mut msg = MSG::default();
+    // SAFETY: standard message pump on the thread that owns the web
+    // views; the wait takes no handles.
+    unsafe {
+        let mut any = false;
+        while PeekMessageW(&raw mut msg, None, 0, 0, PM_REMOVE).as_bool() {
+            let _ = TranslateMessage(&raw const msg);
+            DispatchMessageW(&raw const msg);
+            any = true;
+        }
+        if !any {
+            let ms = u32::try_from(max.as_millis()).unwrap_or(u32::MAX).max(1);
+            MsgWaitForMultipleObjectsEx(None, ms, QS_ALLINPUT, MWMO_INPUTAVAILABLE);
+        }
+    }
+}
+
 /// Start an asynchronous WebView2 call and wait for its completion.
 ///
 /// `handler` builds the completion handler around the sender it is
@@ -91,6 +112,59 @@ pub(in crate::backend) fn run_async<H, T>(
     let h = handler(tx);
     start(&h).map_err(|e| EngineError::Other(format!("{primitive}: {e}")))?;
     pump_until(&rx, budget, primitive, "no completion")?
+}
+
+/// An asynchronous WebView2 call started by [`start_async`]: polled
+/// without blocking, so the engine thread serves other calls meanwhile.
+pub(in crate::backend) struct Pending<T> {
+    rx: Receiver<EngineResult<T>>,
+    /// The completion handler, kept alive until it reports.
+    _handler: Box<dyn std::any::Any>,
+    primitive: &'static str,
+    budget: Duration,
+    deadline: Instant,
+}
+
+impl<T> Pending<T> {
+    /// The call's result once it reported or its budget ran out; `None`
+    /// while it runs.
+    pub(in crate::backend) fn poll(&self) -> Option<EngineResult<T>> {
+        match self.rx.try_recv() {
+            Ok(v) => Some(v),
+            Err(TryRecvError::Disconnected) => Some(Err(EngineError::Other(format!(
+                "{}: the completion handler was released without reporting",
+                self.primitive
+            )))),
+            Err(TryRecvError::Empty) if Instant::now() >= self.deadline => {
+                Some(Err(EngineError::Timeout {
+                    budget: self.budget,
+                    primitive: self.primitive,
+                    detail: "no completion",
+                }))
+            }
+            Err(TryRecvError::Empty) => None,
+        }
+    }
+}
+
+/// Start an asynchronous WebView2 call without waiting for it; see
+/// [`run_async`] for `handler` and `start`.
+pub(in crate::backend) fn start_async<H: 'static, T>(
+    primitive: &'static str,
+    budget: Duration,
+    handler: impl FnOnce(Sender<EngineResult<T>>) -> H,
+    start: impl FnOnce(&H) -> windows::core::Result<()>,
+) -> EngineResult<Pending<T>> {
+    let (tx, rx) = mpsc::channel();
+    let h = handler(tx);
+    start(&h).map_err(|e| EngineError::Other(format!("{primitive}: {e}")))?;
+    Ok(Pending {
+        rx,
+        _handler: Box::new(h),
+        primitive,
+        budget,
+        deadline: Instant::now() + budget,
+    })
 }
 
 /// The error a completion handler reports, named after its call.

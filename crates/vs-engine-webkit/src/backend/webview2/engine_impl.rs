@@ -16,7 +16,7 @@ use crate::backend::common::{FragmentNav, SNAPSHOT_DOM_WALKER_JS as SNAPSHOT_JS}
 use crate::engine::{
     ActTarget, Action, AuthBlob, CaptureScope, CursorOp, DataStore, Download, DownloadEntry,
     DownloadSource, Engine, EngineCapabilities, EngineError, EngineResult, InputMode, LayoutBox,
-    PageHandle, Viewport, WaitCondition,
+    OpenStart, PageHandle, Viewport, WaitCondition,
 };
 
 use super::cookies;
@@ -25,31 +25,101 @@ use super::input::{
     cdp_drag, cdp_move_held, input_counts, point_at, wait_released, wv2_move_along_path,
     wv2_press_release, wv2_wheel,
 };
-use super::navigation::{navigate_and_wait, navigate_to_fragment};
+use super::navigation::{navigate_and_wait, navigate_to_fragment, Load};
 use super::script::{
     add_init_script, call_cdp, cdp_click, cdp_key_events, cdp_mouse, execute_script,
 };
-use super::wait::{failed, run_async, CALL_BUDGET};
-use super::{ViewOrigin, Webview2Backend};
+use super::wait::{failed, pump_for, run_async, CALL_BUDGET};
+use super::{Opening, OpeningStage, ViewOrigin, Webview2Backend};
 
 impl Engine for Webview2Backend {
     fn open(&mut self, url: &str, store: &DataStore) -> EngineResult<PageHandle> {
+        let ticket = match self.open_start(url, store)? {
+            OpenStart::Done(page) => return Ok(page),
+            OpenStart::Pending(ticket) => ticket,
+        };
+        loop {
+            if let Some(result) = self.open_poll(ticket) {
+                return result;
+            }
+            // Completions arrive as messages and end the wait early.
+            pump_for(Duration::from_millis(50));
+        }
+    }
+
+    fn open_start(&mut self, url: &str, store: &DataStore) -> EngineResult<OpenStart> {
         // Environment, then a composition controller on the page's own
         // window, then the view's wiring (`host_view`), then the load.
+        // Starting the browser and loading run in other processes, so
+        // `open_poll` finishes the open between engine jobs and other
+        // pages are served meanwhile.
         let host = super::new_host_hwnd()?;
-        let (environment, controller) = self.launch(store, host.hwnd())?;
-        let origin = ViewOrigin {
-            environment,
-            profile_key: store.key().map(str::to_string),
-            proxied: matches!(store, DataStore::Proxied { .. }),
-        };
-        let page = host_view(&origin, host, controller, &self.popups)?;
-        navigate_and_wait(&page.web_view, url, "open")?;
+        let launching = self.launch_start(store, host.hwnd())?;
+        let ticket = self.next_ticket;
+        self.next_ticket += 1;
+        self.opening.insert(
+            ticket,
+            Opening {
+                url: url.to_string(),
+                origin: (
+                    store.key().map(str::to_string),
+                    matches!(store, DataStore::Proxied { .. }),
+                ),
+                stage: OpeningStage::Launch(host, launching),
+            },
+        );
+        Ok(OpenStart::Pending(ticket))
+    }
 
-        let handle = self.alloc_handle();
-        page.me.set(Some(handle));
-        self.pages.insert(handle, page);
-        Ok(handle)
+    fn open_poll(&mut self, ticket: u64) -> Option<EngineResult<PageHandle>> {
+        let Some(mut o) = self.opening.remove(&ticket) else {
+            return Some(Err(EngineError::Other("no open is pending".into())));
+        };
+        loop {
+            match o.stage {
+                OpeningStage::Launch(host, mut launching) => {
+                    let Some(launched) = self.launch_poll(&mut launching) else {
+                        o.stage = OpeningStage::Launch(host, launching);
+                        break;
+                    };
+                    let (environment, controller) = match launched {
+                        Ok(v) => v,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    let (profile_key, proxied) = o.origin.clone();
+                    let origin = ViewOrigin {
+                        environment,
+                        profile_key,
+                        proxied,
+                    };
+                    let page = match host_view(&origin, host, controller, &self.popups) {
+                        Ok(p) => p,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    let load = match Load::start(&page.web_view, &o.url, "open") {
+                        Ok(l) => l,
+                        Err(e) => return Some(Err(e)),
+                    };
+                    o.stage = OpeningStage::Load(Box::new(page), load);
+                }
+                OpeningStage::Load(page, mut load) => {
+                    match load.poll() {
+                        None => {
+                            o.stage = OpeningStage::Load(page, load);
+                            break;
+                        }
+                        Some(Err(e)) => return Some(Err(e)),
+                        Some(Ok(())) => {}
+                    }
+                    let handle = self.alloc_handle();
+                    page.me.set(Some(handle));
+                    self.pages.insert(handle, *page);
+                    return Some(Ok(handle));
+                }
+            }
+        }
+        self.opening.insert(ticket, o);
+        None
     }
 
     fn drop_store(&mut self, key: &str) -> EngineResult<()> {

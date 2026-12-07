@@ -4,6 +4,12 @@ All notable changes to vibesurfer are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.8] - 2026-12-07
+
+### Fixed
+- Windows: opening a page no longer holds up every other call. Starting a page's browser and controller takes seconds on a busy machine, and the engine thread waited it out, so calls on other pages queued behind it: on CI, four pages opening at once stalled a locator for 23 s and timed a test out. An open now finishes between other calls, as on Linux.
+- Linux: opening a page leaves the focus of the other pages alone. The new page's window took the display's input focus, and the element focused in the page that had it got a `blur`, so tests running side by side saw focus they set disappear. Cell `cell_new_page_keeps_focus_in_the_newest_page`.
+
 ## [0.3.7] - 2026-12-04
 
 ### Fixed

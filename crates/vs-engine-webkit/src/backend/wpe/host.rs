@@ -37,7 +37,10 @@ pub(super) fn host_page(web_view: &WebView, popups: &Popups) -> WpePage {
     window.set_decorated(false);
     window.set_default_size(1280, 800);
     window.set_child(Some(web_view));
-    window.present();
+    // Shown, not presented: with no window manager, presenting gives
+    // the new window the display's input focus, and the page that had
+    // it saw its focused element blur.
+    window.set_visible(true);
 
     // Pin the User-Agent to a current Safari string so anti-bot
     // fingerprinters don't flag the WebKitGTK default. See the commit

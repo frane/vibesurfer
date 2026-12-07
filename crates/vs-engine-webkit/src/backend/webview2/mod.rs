@@ -148,6 +148,21 @@ struct ViewOrigin {
     proxied: bool,
 }
 
+/// An `open` in progress (see `Engine::open_start`).
+struct Opening {
+    url: String,
+    /// The page's profile key, and whether its session is proxied.
+    origin: (Option<String>, bool),
+    stage: OpeningStage,
+}
+
+enum OpeningStage {
+    /// Starting the browser for the page's window.
+    Launch(HostWindow, launch::Launching),
+    /// The page is built and its first load runs.
+    Load(Box<W2Page>, navigation::Load),
+}
+
 type Popups = std::rc::Rc<std::cell::RefCell<super::webview2_extras::PopupState<W2Page>>>;
 
 /// What `install_response_capture` has seen of the latest navigation.
@@ -197,6 +212,11 @@ pub struct Webview2Backend {
     environments: HashMap<Option<String>, ICoreWebView2Environment>,
     /// Navigation watches armed before input, by page (see `nav_watch`).
     nav_watches: HashMap<PageHandle, nav_watch::NavWatch>,
+    /// Opens in progress, by ticket.
+    opening: HashMap<u64, Opening>,
+    next_ticket: u64,
+    /// How many stores were forgotten (see `launch::Launching`).
+    forgets: u64,
 }
 
 impl Default for Webview2Backend {
@@ -296,6 +316,9 @@ impl Webview2Backend {
             captures_dir: None,
             environments: HashMap::new(),
             nav_watches: HashMap::new(),
+            opening: HashMap::new(),
+            next_ticket: 0,
+            forgets: 0,
         }
     }
 
