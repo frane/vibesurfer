@@ -748,11 +748,8 @@ pub enum Command {
     /// daemon — `vs serve` is what auto-spawn re-execs when the socket
     /// is missing. SIGINT shuts down cleanly.
     Serve {
-        /// Send SIGTERM to the running daemon (PID file at
-        /// `~/.vibesurfer/daemon.pid`) and wait for the socket to
-        /// disappear. Returns immediately if no daemon is running.
-        #[arg(long)]
-        stop: bool,
+        #[command(flatten)]
+        opts: ServeOpts,
     },
     /// Run a declarative flow: a JSON file that is an array of steps,
     /// each step an array of `vs` arguments. Steps run in order in one
@@ -940,4 +937,91 @@ pub enum PendingSub {
     /// fulfills them all — the browser alternative to `fulfill`.
     #[command(visible_alias = "u")]
     Url,
+}
+
+/// `vs serve` options. Everything but `--stop` is about serving over
+/// the network (`--http`); see docs/container.md.
+#[derive(Debug, Clone, clap::Args)]
+#[allow(clippy::struct_excessive_bools)]
+pub struct ServeOpts {
+    /// Send SIGTERM to the running daemon (PID file at
+    /// `~/.vibesurfer/daemon.pid`) and wait for the socket to
+    /// disappear. Returns immediately if no daemon is running.
+    #[arg(long)]
+    pub stop: bool,
+    /// Also serve over HTTP on ADDR (e.g. `0.0.0.0:8080`): `/v1/render`,
+    /// `/v1/tools`, `/v1/wire`, `/mcp`. Every request needs a bearer
+    /// token (`--token-file`, or `VS_TOKEN` in the environment).
+    #[arg(long, env = "VS_HTTP", value_name = "ADDR")]
+    pub http: Option<String>,
+    /// Token file: one `name:secret` per line. `SIGHUP` re-reads it.
+    #[arg(long, env = "VS_TOKEN_FILE", value_name = "FILE")]
+    pub token_file: Option<PathBuf>,
+    /// PEM certificate chain for HTTPS (with `--tls-key`).
+    #[arg(long, env = "VS_TLS_CERT", value_name = "FILE")]
+    pub tls_cert: Option<PathBuf>,
+    /// PEM private key for HTTPS.
+    #[arg(long, env = "VS_TLS_KEY", value_name = "FILE")]
+    pub tls_key: Option<PathBuf>,
+    /// An `Origin` allowed to call (repeat, or comma-separated in the
+    /// environment). Requests with any other `Origin` header are refused.
+    #[arg(
+        long,
+        env = "VS_ALLOW_ORIGIN",
+        value_name = "ORIGIN",
+        value_delimiter = ','
+    )]
+    pub allow_origin: Vec<String>,
+    /// A `Host` header value to accept (repeat); default any.
+    #[arg(
+        long,
+        env = "VS_ALLOW_HOST",
+        value_name = "HOST",
+        value_delimiter = ','
+    )]
+    pub allow_host: Vec<String>,
+    /// Let remote sessions reach this CIDR or host name despite the
+    /// egress deny list (repeat).
+    #[arg(
+        long,
+        env = "VS_EGRESS_ALLOW",
+        value_name = "CIDR|HOST",
+        value_delimiter = ','
+    )]
+    pub egress_allow: Vec<String>,
+    /// Refuse this CIDR to remote sessions too (repeat).
+    #[arg(
+        long,
+        env = "VS_EGRESS_DENY",
+        value_name = "CIDR",
+        value_delimiter = ','
+    )]
+    pub egress_deny: Vec<String>,
+    /// Linux: WebKit's own sandbox. `auto` uses it where bubblewrap
+    /// works and otherwise runs without it (the container is the
+    /// boundary), saying so in the log and `/health`; `require` refuses
+    /// to start without it.
+    #[arg(long, env = "VS_SANDBOX", default_value = "auto", value_parser = ["auto", "require", "off"])]
+    pub sandbox: String,
+    /// Sessions per token.
+    #[arg(long, default_value_t = 8)]
+    pub max_sessions: usize,
+    /// Open pages per token.
+    #[arg(long, default_value_t = 16)]
+    pub max_pages: usize,
+    /// Open pages over all tokens.
+    #[arg(long, default_value_t = 32)]
+    pub max_pages_total: usize,
+    /// Seconds a remote session may live.
+    #[arg(long, default_value_t = 3600)]
+    pub session_lifetime: u64,
+    /// Requests in flight per token.
+    #[arg(long, default_value_t = 8)]
+    pub max_concurrent: usize,
+    /// Files per remote session, in MiB.
+    #[arg(long, default_value_t = 256)]
+    pub file_quota_mb: u64,
+    /// Allow `vs_debug_crash` over HTTP (container tests only).
+    #[arg(long, hide = true)]
+    pub debug_remote: bool,
 }

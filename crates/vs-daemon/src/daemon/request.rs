@@ -104,6 +104,9 @@ impl Daemon {
         self.audit_call(ctx, |ctx| {
             self.require_session(session_id)?;
             let mitm = self.mitm()?;
+            // A remote session's own requests obey its egress policy,
+            // redirects included (each hop connects through it).
+            let egress = self.session_egress(session_id);
             let own_cookie = req
                 .headers
                 .iter()
@@ -125,9 +128,13 @@ impl Daemon {
                     headers,
                     body: body.clone(),
                 };
-                let (status, reason, headers, got) =
-                    crate::net::fetch_direct(&mitm, &out, req.ignore_https_errors)
-                        .map_err(|e| DaemonError::BadRequest(format!("vs_request: {url}: {e}")))?;
+                let (status, reason, headers, got) = crate::net::fetch_direct(
+                    &mitm,
+                    &out,
+                    req.ignore_https_errors,
+                    egress.as_deref(),
+                )
+                .map_err(|e| DaemonError::BadRequest(format!("vs_request: {url}: {e}")))?;
                 let set: Vec<CookieData> = headers
                     .iter()
                     .filter(|(k, _)| k.eq_ignore_ascii_case("set-cookie"))

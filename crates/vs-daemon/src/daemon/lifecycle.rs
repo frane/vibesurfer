@@ -1,6 +1,7 @@
 //! Session and page lifecycle: `vs_session_open`, `vs_session_close`,
 //! `vs_open`, `vs_close`.
 
+use std::sync::Arc;
 use std::time::Instant;
 
 use vs_protocol::StateToken;
@@ -50,6 +51,47 @@ impl Daemon {
         popups: bool,
         ignore_https_errors: bool,
     ) -> Result<SessionOpenResponse> {
+        self.session_open_owned(
+            policy,
+            isolated,
+            intercept,
+            popups,
+            ignore_https_errors,
+            None,
+        )
+    }
+
+    /// Open a session for a caller over the network: always isolated,
+    /// owned by `owner`, and every connection its pages make obeys
+    /// `egress` (see `crate::net::egress`).
+    pub(crate) fn session_open_remote(
+        &self,
+        owner: &str,
+        egress: Arc<crate::net::egress::Policy>,
+        intercept: bool,
+        popups: bool,
+        ignore_https_errors: bool,
+    ) -> Result<SessionOpenResponse> {
+        self.session_open_owned(
+            None,
+            true,
+            intercept,
+            popups,
+            ignore_https_errors,
+            Some((owner.to_string(), egress)),
+        )
+    }
+
+    #[allow(clippy::fn_params_excessive_bools)]
+    fn session_open_owned(
+        &self,
+        policy: Option<&str>,
+        isolated: bool,
+        intercept: bool,
+        popups: bool,
+        ignore_https_errors: bool,
+        remote: Option<(String, Arc<crate::net::egress::Policy>)>,
+    ) -> Result<SessionOpenResponse> {
         let id = format!("s_{}", short_id());
         let mut hash_args: Vec<String> = policy.into_iter().map(str::to_string).collect();
         let mut flags: Vec<(String, Option<String>)> =
@@ -75,8 +117,12 @@ impl Daemon {
             let mut state = SessionState::new(isolated);
             state.popups = popups;
             state.ignore_https_errors = ignore_https_errors;
-            if intercept {
-                state.intercept = true;
+            state.intercept = intercept;
+            if let Some((owner, egress)) = remote {
+                state.owner = Some(owner);
+                state.egress = Some(egress);
+            }
+            if intercept || state.egress.is_some() {
                 state.running_net(self)?;
             }
             let mut store = self.inner.store.lock().expect("poisoned");

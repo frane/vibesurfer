@@ -47,6 +47,11 @@ pub fn resolve_session(cli: &Cli, paths: &Paths) -> Result<Option<String>> {
     if let Some(s) = &cli.session {
         return Ok(Some(s.clone()));
     }
+    // In-process callers (`vs serve --http`) name their session or get
+    // none: the server's environment and caller files are not theirs.
+    if crate::client::direct().is_some() {
+        return Ok(None);
+    }
     if let Ok(s) = std::env::var("VS_SESSION") {
         let trimmed = s.trim();
         if !trimmed.is_empty() {
@@ -71,6 +76,15 @@ pub fn resolve_session(cli: &Cli, paths: &Paths) -> Result<Option<String>> {
 /// the default home and the caller waits forever for it to appear at
 /// the requested home.
 pub fn connect(cli: &Cli, paths: &Paths) -> Result<Client> {
+    if let Some(d) = crate::client::direct() {
+        return Ok(Client::direct(d));
+    }
+    // A remote daemon: never spawn one here.
+    if crate::remote::configured().is_some() {
+        return Ok(Client::remote(crate::remote::Remote::from_env(
+            &paths.root,
+        )?));
+    }
     let socket = cli.socket.clone().unwrap_or_else(|| paths.socket());
     if !vs_daemon::transport::is_listening(&socket) && !cli.no_spawn {
         let mut extra: Vec<String> = Vec::new();
@@ -152,6 +166,11 @@ fn mark_caller_closed(paths: &Paths, key: &str) -> Result<()> {
 /// key so concurrent agents in different shells stay isolated.
 #[allow(clippy::too_many_lines)]
 pub fn run(cli: &Cli) -> Result<Response> {
+    if crate::client::direct().is_some() {
+        if let Some(why) = cli.command.remote_refusal() {
+            anyhow::bail!("not available over the network: {why}");
+        }
+    }
     let paths = resolve_paths(cli.home.as_ref());
 
     // `vs capture clean` is a pure local filesystem op — it needs no

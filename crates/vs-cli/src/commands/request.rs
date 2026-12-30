@@ -882,6 +882,39 @@ impl Command {
         })
     }
 
+    /// Why this command cannot run for a caller over the network
+    /// (`vs serve --http` runs commands in its own process): it reads
+    /// or deletes files of the machine it runs on, needs a terminal, or
+    /// is a local command. `None` when it may run. The daemon's remote
+    /// gate refuses the primitives too; this stops the client-side part
+    /// (the file read happens before any request is sent).
+    #[must_use]
+    pub fn remote_refusal(&self) -> Option<&'static str> {
+        Some(match self {
+            Self::Goto { html: Some(_), .. } => "goto --html reads a local file",
+            Self::InitScript { source, .. } if source.starts_with('@') => {
+                "init-script @file reads a local file; pass the source"
+            }
+            Self::Capture { clean: Some(_), .. } => "capture clean deletes local files",
+            Self::SessionClose { all, idle_for } if *all || idle_for.is_some() => {
+                "session-close --all/--idle-for reach every session"
+            }
+            Self::Auth { .. } => "logged-in sessions are not offered over the network yet",
+            Self::PromptInput { .. }
+            | Self::PromptForm { .. }
+            | Self::PromptConfirm { .. }
+            | Self::PromptScan { .. }
+            | Self::PromptInputQueue { .. }
+            | Self::PromptFormWait { .. }
+            | Self::Pending { .. }
+            | Self::Watch { .. }
+            | Self::Frame { .. } => "needs a person at the daemon's machine",
+            Self::DebugCrash { .. } => "debug only",
+            Self::Socket | Self::Serve { .. } | Self::Flow { .. } | Self::Mcp => "a local command",
+            _ => return None,
+        })
+    }
+
     /// True if this subcommand requires an active session.
     #[must_use]
     pub fn needs_session(&self) -> bool {

@@ -41,6 +41,7 @@ mod memory;
 mod navigation;
 mod net;
 mod pointer;
+mod remote;
 mod request;
 mod trace;
 mod visual;

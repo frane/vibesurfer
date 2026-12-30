@@ -589,26 +589,58 @@ pub enum DataStore {
         port: u16,
         ca: Vec<u8>,
         spki_pins: String,
+        /// The session was opened over the network: its proxy enforces
+        /// an egress policy, and the engine must not send loads past it
+        /// (see [`Self::egress_filtered`]).
+        remote: bool,
     },
+    /// An isolated store, keyed like [`Self::Isolated`], whose traffic
+    /// goes through the daemon's filtering proxy at `127.0.0.1:<port>`
+    /// (sessions opened over the network). The proxy tunnels TLS
+    /// without terminating it, so the engine verifies certificates as
+    /// usual and trusts nothing extra. Loopback is proxied too: the
+    /// proxy refuses it.
+    Filtered { key: String, port: u16 },
 }
 
 impl DataStore {
-    /// The isolation key, for the isolated and proxied variants.
+    /// The isolation key, for every variant but the shared store.
     #[must_use]
     pub fn key(&self) -> Option<&str> {
         match self {
             Self::Shared => None,
-            Self::Isolated(key) | Self::Proxied { key, .. } => Some(key),
+            Self::Isolated(key) | Self::Proxied { key, .. } | Self::Filtered { key, .. } => {
+                Some(key)
+            }
         }
     }
 
-    /// The local proxy port, for the proxied variant.
+    /// The local proxy port, for the proxied and filtered variants.
     #[must_use]
     pub fn proxy_port(&self) -> Option<u16> {
         match self {
-            Self::Proxied { port, .. } => Some(*port),
+            Self::Proxied { port, .. } | Self::Filtered { port, .. } => Some(*port),
             _ => None,
         }
+    }
+
+    /// True for stores of sessions opened over the network, whose proxy
+    /// enforces an egress policy: filtered stores, and intercepting ones
+    /// of remote sessions. macOS blocks the loads it would otherwise
+    /// send past the proxy for these.
+    #[must_use]
+    pub fn egress_filtered(&self) -> bool {
+        matches!(
+            self,
+            Self::Filtered { .. } | Self::Proxied { remote: true, .. }
+        )
+    }
+
+    /// True when the proxy terminates TLS (the intercepting variant):
+    /// the engine must accept the proxy's certificates for this store.
+    #[must_use]
+    pub fn intercepts(&self) -> bool {
+        matches!(self, Self::Proxied { .. })
     }
 
     /// The proxy's CA certificate (DER), for the proxied variant.

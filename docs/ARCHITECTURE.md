@@ -162,10 +162,22 @@ is reconstructible from it.
 | Daemon auto-spawn, active session  | `vs-cli`           |
 | `clap` parsing, argv → request     | `vs-cli`           |
 
+## Network mode
+
+`vs serve --http ADDR` adds an HTTP listener in the same process
+(`crates/vs-cli/src/serve/http`). Every door (`/v1/render`, `/v1/tools`,
+`/v1/wire`, `/mcp`) turns its request into wire requests and hands them
+to `Daemon::dispatch_remote` (`crates/vs-daemon/src/remote`), which
+enforces the token's ownership of sessions, an allowlist of primitives,
+file confinement and limits before the ordinary handlers run. Remote
+sessions are isolated and their traffic goes through a per-session proxy
+that enforces the egress policy (`net::egress`). `/v1/tools` and `/mcp`
+run the CLI's command code in process through a direct transport
+(`client::with_direct`), so all doors share one implementation. Design
+and threat model: [`design/container.md`](design/container.md).
+
 ## Out of scope (v1)
 
-- TCP/HTTP exposure of the daemon.
-- Windows. Linux and macOS are peer first-class targets from M3.
 - A second engine (Lightpanda, headless Chromium). The trait exists so
   this is *possible*; v1 ships one.
 - Distributed session state. One daemon per user, one host per session.

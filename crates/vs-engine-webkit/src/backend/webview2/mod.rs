@@ -67,6 +67,9 @@ use script::execute_script;
 // =============================================================================
 
 struct W2Page {
+    /// Its renderer died. Every later call but `close` answers
+    /// `EngineError::Crashed` (`! ENGINE_CRASH`).
+    crashed: std::rc::Rc<std::cell::Cell<bool>>,
     /// CompositionController is the v0.1.11 input-injection path:
     /// `SendMouseInput` only exists on this variant (the regular
     /// `ICoreWebView2Controller` has no input API). Held strong so
@@ -351,10 +354,14 @@ impl Webview2Backend {
 
     fn page_mut(&mut self, h: PageHandle) -> EngineResult<&mut W2Page> {
         self.sync_popups();
-        self.pages.get_mut(&h).ok_or(EngineError::NotFound {
+        let p = self.pages.get_mut(&h).ok_or(EngineError::NotFound {
             kind: "page",
             id: h.0.to_string(),
-        })
+        })?;
+        if p.crashed.get() {
+            return Err(EngineError::Crashed);
+        }
+        Ok(p)
     }
 }
 

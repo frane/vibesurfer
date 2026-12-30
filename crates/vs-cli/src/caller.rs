@@ -130,6 +130,11 @@ fn parent_start_time(ppid: u32) -> Option<u64> {
 /// kernel refused to answer (extremely rare).
 #[must_use]
 pub fn caller_key() -> Option<String> {
+    // In-process callers of `vs serve --http` share the server's process
+    // tree; a key from it would bind all of them to one session.
+    if crate::client::direct().is_some() {
+        return None;
+    }
     if let Ok(name) = std::env::var("VS_CALLER") {
         let clean: String = name
             .chars()

@@ -57,7 +57,7 @@ impl Webview2Backend {
         parent: HWND,
     ) -> EngineResult<Launching> {
         let key = match store {
-            DataStore::Proxied { key, .. } => Some(key.clone()),
+            DataStore::Proxied { key, .. } | DataStore::Filtered { key, .. } => Some(key.clone()),
             _ => None,
         };
         let stage = match self.environments.get(&key).cloned() {
@@ -159,7 +159,8 @@ fn create_environment(store: &DataStore) -> EngineResult<Pending<ICoreWebView2En
             port,
             spki_pins,
             ..
-        } => Some((proxied_user_data_dir(key), *port, spki_pins.clone())),
+        } => Some((proxied_user_data_dir(key), *port, Some(spki_pins.clone()))),
+        DataStore::Filtered { key, port } => Some((proxied_user_data_dir(key), *port, None)),
         _ => None,
     };
     start_async(
@@ -182,9 +183,15 @@ fn create_environment(store: &DataStore) -> EngineResult<Pending<ICoreWebView2En
                     // Edge's own background traffic (component updates,
                     // telemetry) would otherwise reach the proxy and the
                     // session's event stream as if the page had made it.
+                    //
+                    // A filtering proxy (remote sessions) tunnels TLS
+                    // untouched: no pins, certificates checked as usual.
+                    let trust = pins
+                        .map(|p| format!(" --ignore-certificate-errors-spki-list={p}"))
+                        .unwrap_or_default();
                     let options = CoreWebView2EnvironmentOptions::default();
                     options.set_additional_browser_arguments(format!(
-                        "--proxy-server=http://127.0.0.1:{port} --proxy-bypass-list=<-loopback> --ignore-certificate-errors-spki-list={pins} --disable-background-networking --disable-component-update --disable-domain-reliability"
+                        "--proxy-server=http://127.0.0.1:{port} --proxy-bypass-list=<-loopback>{trust} --disable-background-networking --disable-component-update --disable-domain-reliability"
                     ));
                     let options: ICoreWebView2EnvironmentOptions = options.into();
                     CreateCoreWebView2EnvironmentWithOptions(

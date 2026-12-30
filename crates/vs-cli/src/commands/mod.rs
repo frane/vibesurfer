@@ -9,6 +9,8 @@ mod dispatch;
 mod render;
 mod request;
 
-pub use cli::{CaptureSub, Cli, Command, FlowSub, NetOverrides, NetSub, PendingSub, RecordSub};
+pub use cli::{
+    CaptureSub, Cli, Command, FlowSub, NetOverrides, NetSub, PendingSub, RecordSub, ServeOpts,
+};
 pub use dispatch::{connect, resolve_paths, resolve_session, run};
 pub use render::render;

@@ -93,6 +93,15 @@ pub(crate) struct SessionState {
     pub(crate) emulation_scripts: Vec<String>,
     /// Pages load no images, fonts or media (`vs session-open --lean`).
     pub(crate) lean: bool,
+    /// The principal (token name) that opened the session over the
+    /// network; `None` for a local session. Remote callers reach only
+    /// their own sessions (see `crate::remote`).
+    pub(crate) owner: Option<String>,
+    /// Remote sessions: what the session's traffic may reach. Set, every
+    /// page goes through the session's proxy, which enforces it.
+    pub(crate) egress: Option<Arc<crate::net::egress::Policy>>,
+    /// When the session was opened, for the remote session lifetime.
+    pub(crate) opened: Instant,
 }
 
 impl SessionState {
@@ -109,6 +118,9 @@ impl SessionState {
             emulation: serde_json::Map::new(),
             emulation_scripts: Vec::new(),
             lean: false,
+            owner: None,
+            egress: None,
+            opened: Instant::now(),
         }
     }
 }
@@ -143,6 +155,9 @@ pub(crate) struct Inner {
     /// Held while a page queue is taken and its lines queued, so a
     /// `vs_events sync` marker follows every event taken before it.
     pub(crate) pump: Mutex<()>,
+    /// Set when the daemon serves callers over the network
+    /// (`vs serve --http`); see `crate::remote`.
+    pub(crate) remote: Option<Arc<crate::remote::RemoteState>>,
 }
 
 impl Daemon {
@@ -168,6 +183,7 @@ impl Daemon {
                 traces: Mutex::new(HashMap::new()),
                 popups: popups::Counters::default(),
                 pump: Mutex::new(()),
+                remote: None,
             }),
         }
     }
@@ -327,6 +343,19 @@ impl Daemon {
         }
     }
 
+    /// The egress policy of `session_id`: set for remote sessions.
+    pub(crate) fn session_egress(
+        &self,
+        session_id: &str,
+    ) -> Option<Arc<crate::net::egress::Policy>> {
+        self.inner
+            .sessions
+            .lock()
+            .expect("poisoned")
+            .get(session_id)
+            .and_then(|s| s.egress.clone())
+    }
+
     /// The session `page_id` is open in, if any.
     pub(crate) fn session_of_page(&self, page_id: &str) -> Option<String> {
         let sessions = self.inner.sessions.lock().expect("poisoned");
@@ -359,6 +388,12 @@ impl Daemon {
         let s = sessions
             .get_mut(session_id)
             .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
+        if s.egress.is_some() && !s.intercept {
+            return Ok(vs_engine_webkit::DataStore::Filtered {
+                key: session_id.to_string(),
+                port: s.running_net(self)?.port(),
+            });
+        }
         if s.intercept {
             let mitm = self.mitm()?;
             return Ok(vs_engine_webkit::DataStore::Proxied {
@@ -366,6 +401,7 @@ impl Daemon {
                 port: s.running_net(self)?.port(),
                 ca: mitm.ca_der().to_vec(),
                 spki_pins: mitm.spki_pins(),
+                remote: s.egress.is_some(),
             });
         }
         Ok(if s.isolated {

@@ -16,11 +16,12 @@
 //! Bodies are re-framed (Content-Length when known, chunked otherwise).
 
 use std::io::{self, BufRead, BufReader, Write};
-use std::net::{TcpListener, TcpStream, ToSocketAddrs};
+use std::net::{TcpListener, TcpStream};
 use std::sync::Arc;
 use std::time::Duration;
 
 use super::classify::classify;
+use super::egress::{self, Policy};
 use super::emulate::NetEmulation;
 use super::http::{
     self, copy_body, get, parse_http_url, parse_status_line, read_body, read_head, request_framing,
@@ -73,6 +74,14 @@ fn handle_conn(net: &SessionNet, stream: TcpStream) -> io::Result<()> {
         let mut parts = head.line.split_whitespace();
         let method = parts.next().unwrap_or("").to_string();
         let target = parts.next().unwrap_or("").to_string();
+
+        if net.tunnel {
+            return if method.eq_ignore_ascii_case("CONNECT") {
+                tunnel_connect(net, conn, &target)
+            } else {
+                tunnel_http(net, conn, &head, &method, &target)
+            };
+        }
 
         if method.eq_ignore_ascii_case("CONNECT") {
             if tunnel.is_some() {
@@ -162,6 +171,115 @@ fn split_authority(authority: &str, default: u16) -> (String, u16) {
         Some((h, p)) => (h.to_string(), p.parse().unwrap_or(default)),
         None => (authority.to_string(), default),
     }
+}
+
+/// Answer a request the tunnel will not carry, and close.
+fn refuse(conn: &mut Stream, e: &io::Error) -> io::Result<()> {
+    let line = if egress::blocked_of(e).is_some() {
+        "HTTP/1.1 403 Forbidden"
+    } else {
+        "HTTP/1.1 502 Bad Gateway"
+    };
+    let msg = e.to_string();
+    write_head(
+        conn,
+        line,
+        &vec![
+            ("Content-Type".into(), "text/plain".into()),
+            ("Content-Length".into(), msg.len().to_string()),
+            close_field(),
+        ],
+    )?;
+    conn.write_all(msg.as_bytes())?;
+    conn.flush()?;
+    conn.kill();
+    Ok(())
+}
+
+/// Tunnel mode, `CONNECT host:port`: check the target against the
+/// session's egress policy, connect, and pass bytes both ways. TLS is
+/// the browser's own, end to end; the proxy never sees inside it.
+fn tunnel_connect(net: &SessionNet, mut conn: BufReader<Stream>, target: &str) -> io::Result<()> {
+    let (host, port) = split_authority(target, 443);
+    let up = match egress::connect(&host, port, net.egress(), CONNECT_TIMEOUT) {
+        Ok(s) => s,
+        Err(e) => {
+            net.note_error(&e);
+            return refuse(conn.get_mut(), &e);
+        }
+    };
+    up.set_nodelay(true)?;
+    conn.get_mut()
+        .write_all(b"HTTP/1.1 200 Connection Established\r\n\r\n")?;
+    conn.get_mut().flush()?;
+    let early = conn.buffer().to_vec();
+    let browser = conn.into_inner();
+    let mut upstream = Stream::Plain(up);
+    if !early.is_empty() {
+        upstream.write_all(&early)?;
+        upstream.flush()?;
+    }
+    pipe(browser, upstream);
+    Ok(())
+}
+
+/// Tunnel mode, a plain-http request in absolute form (libsoup sends
+/// `GET http://host/path`, and `GET ws://host/path` for a WebSocket):
+/// check, connect, send it in origin form, then pass bytes both ways.
+/// Nothing is recorded or rewritten beyond the request line and the
+/// hop-by-hop fields.
+fn tunnel_http(
+    net: &SessionNet,
+    mut conn: BufReader<Stream>,
+    head: &Head,
+    method: &str,
+    target: &str,
+) -> io::Result<()> {
+    let Some(url) = absolute_http(target).filter(|u| u.starts_with("http://")) else {
+        return refuse(
+            conn.get_mut(),
+            &http::bad("tunnel: expected an absolute http:// request target"),
+        );
+    };
+    let t = parse_http_url(&url)?;
+    let body = read_body(&mut conn, request_framing(&head.headers))?;
+    let up = match egress::connect(&t.host, t.port, net.egress(), CONNECT_TIMEOUT) {
+        Ok(s) => s,
+        Err(e) => {
+            net.note_error(&e);
+            return refuse(conn.get_mut(), &e);
+        }
+    };
+    up.set_nodelay(true)?;
+    let upgrade = upgrade_of(&head.headers);
+    let mut hs: Headers = strip_hop_by_hop(&head.headers)
+        .into_iter()
+        .filter(|(k, _)| !k.to_ascii_lowercase().starts_with("proxy-"))
+        .collect();
+    if !hs.iter().any(|(k, _)| k.eq_ignore_ascii_case("host")) {
+        hs.insert(0, ("Host".into(), t.authority.clone()));
+    }
+    if !body.is_empty()
+        || matches!(
+            method.to_ascii_uppercase().as_str(),
+            "POST" | "PUT" | "PATCH"
+        )
+    {
+        hs.push(("Content-Length".into(), body.len().to_string()));
+    }
+    match upgrade {
+        Some(u) => {
+            hs.push(("Connection".into(), "Upgrade".into()));
+            hs.push(("Upgrade".into(), u));
+        }
+        None => hs.push(close_field()),
+    }
+    let mut upstream = Stream::Plain(up);
+    write_head(&mut upstream, &format!("{method} {} HTTP/1.1", t.path), &hs)?;
+    upstream.write_all(&body)?;
+    upstream.flush()?;
+    pipe(conn.into_inner(), upstream);
+    Ok(())
 }
 
 /// Whether the browser closed (or wrote to) a connection that should be
@@ -389,9 +507,10 @@ fn send_upstream(
     out: &ProxyRequest,
     url_changed: bool,
     insecure: bool,
+    policy: Option<&Policy>,
 ) -> io::Result<(BufReader<Stream>, u16, String, Head)> {
     let target = parse_http_url(&out.url)?;
-    let sock = connect(&target.host, target.port)?;
+    let sock = egress::connect(&target.host, target.port, policy, CONNECT_TIMEOUT)?;
     sock.set_nodelay(true)?;
     sock.set_read_timeout(Some(UPSTREAM_READ))?;
     let mut stream = if target.tls {
@@ -440,27 +559,6 @@ fn send_upstream(
     }
 }
 
-/// Resolve and connect. `localhost` and `*.localhost` go to loopback
-/// without asking the resolver: WebKit on macOS only proxies loopback
-/// servers under a `*.localhost` name, which system resolvers do not
-/// always map.
-fn connect(host: &str, port: u16) -> io::Result<TcpStream> {
-    let lower = host.to_ascii_lowercase();
-    let host = if lower == "localhost" || lower.ends_with(".localhost") {
-        "127.0.0.1"
-    } else {
-        host
-    };
-    let mut last = io::Error::new(io::ErrorKind::NotFound, format!("cannot resolve {host}"));
-    for addr in (host, port).to_socket_addrs()? {
-        match TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT) {
-            Ok(s) => return Ok(s),
-            Err(e) => last = e,
-        }
-    }
-    Err(last)
-}
-
 /// A `101 Switching Protocols` (WebSocket): hand the head on, then
 /// pipe both ways.
 fn upgrade(
@@ -501,9 +599,10 @@ fn forward(
     let worker = is_worker_script(req);
     let out = &without_compression(out, sw || worker);
     let (mut up_r, status, reason, mut head) =
-        match send_upstream(&net.mitm, out, url_changed, net.insecure()) {
+        match send_upstream(&net.mitm, out, url_changed, net.insecure(), net.egress()) {
             Ok(v) => v,
             Err(e) => {
+                net.note_error(&e);
                 net.ev_failed(id, &e.to_string());
                 abort(conn.get_mut(), plain_abort);
                 return Ok(());
@@ -607,8 +706,9 @@ pub(super) fn fetch_full(
     out: &ProxyRequest,
     url_changed: bool,
     insecure: bool,
+    policy: Option<&Policy>,
 ) -> io::Result<(u16, String, Headers, Vec<u8>)> {
-    let (mut r, status, reason, head) = send_upstream(mitm, out, url_changed, insecure)?;
+    let (mut r, status, reason, head) = send_upstream(mitm, out, url_changed, insecure, policy)?;
     let body = read_body(&mut r, response_framing(&out.method, status, &head.headers))?;
     let reason = if reason.is_empty() {
         http::reason(status).to_string()

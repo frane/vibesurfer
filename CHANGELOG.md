@@ -4,6 +4,20 @@ All notable changes to vibesurfer are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- `vs serve --http ADDR`: the daemon over the network, for servers and clusters. One listener, three doors on the same primitives: `POST /v1/render` (a URL in; HTML, text, tree, screenshot, HTTP status out), every MCP tool as `POST /v1/tools/{name}`, MCP over streamable HTTP at `/mcp`, and `POST /v1/wire` for the CLI. Every request needs a bearer token (`VS_TOKEN`, or `--token-file` with one `name:secret` per line, re-read on `SIGHUP`), on loopback too, since the browser shares the host's loopback. Sessions belong to the token that opened it; another token's sessions, pages and files answer `NOT_FOUND`. See `docs/container.md`.
+- Egress policy for remote sessions: no loopback, private, CGNAT, link-local or cloud metadata addresses, whatever the URL, redirect or DNS answer. Every connection goes through a per-session proxy that resolves once, checks every address (IPv4-mapped, NAT64, 6to4 and Teredo forms included) and connects only to a checked one; TLS is tunnelled untouched. A refusal fails the load with `? egress_blocked <class> <host> <addr>`. `--egress-allow` / `--egress-deny` adjust it. Local sessions are unchanged.
+- `VS_REMOTE=<url>` with `VS_TOKEN`: the CLI and the skill against a remote daemon. Files move with the call: captures, downloads, recordings, traces and HARs land locally; `vs drop` and HAR replay upload first.
+- Container image (`Dockerfile`) and Kubernetes manifests (`deploy/k8s`: one replica, restricted Pod Security profile, no service account token, NetworkPolicy refusing the private ranges at the network layer).
+- `--sandbox auto|require|off` (Linux): `vs serve` probes bubblewrap before WebKit starts. Where user namespaces are refused (most containers) the daemon died on the first `open`; now it runs WebKit without its sandbox, says so in the log and in `/health`, or with `require` refuses to start.
+- Remote callers get limits per token: sessions, pages, requests in flight, session lifetime, file quota (`--max-*` flags).
+
+### Fixed
+- `vs inspect eval` with a string result that has a line break (an HTML document has them) ended the reply early at the first blank line, and the rest arrived as the next reply's head. Such a string now goes out JSON-quoted on one line.
+- A page whose web content process died answers `! ENGINE_CRASH` on every later call, on all three platforms. Calls failed with whatever the engine call happened to fail with ("eval failed: Unsupported result type").
+
 ## [0.3.8] - 2026-12-07
 
 ### Fixed

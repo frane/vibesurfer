@@ -270,12 +270,30 @@ pub(super) fn host_view(
         unsafe { web_view.add_WindowCloseRequested(&handler, &raw mut token) }
             .map_err(|e| EngineError::Other(format!("add_WindowCloseRequested: {e}")))?;
     }
-    // The renderer died: report it.
+    // The renderer died: report it, and refuse the page's later calls
+    // with `Crashed` (see `page_mut`). Only the processes the page lives
+    // in count; a GPU or utility process restarts on its own.
+    let crashed = Rc::new(Cell::new(false));
     {
         let on = popups_on.clone();
         let me = me.clone();
         let popups = popups.clone();
-        let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, _| {
+        let crashed = crashed.clone();
+        let handler = webview2_com::ProcessFailedEventHandler::create(Box::new(move |_, args| {
+            use webview2_com::Microsoft::Web::WebView2::Win32::{
+                COREWEBVIEW2_PROCESS_FAILED_KIND,
+                COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED,
+                COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED,
+            };
+            let mut kind = COREWEBVIEW2_PROCESS_FAILED_KIND::default();
+            let page_gone = args.as_ref().is_none_or(|a| {
+                unsafe { a.ProcessFailedKind(&raw mut kind) }.is_err()
+                    || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_RENDER_PROCESS_EXITED
+                    || kind == COREWEBVIEW2_PROCESS_FAILED_KIND_BROWSER_PROCESS_EXITED
+            });
+            if page_gone {
+                crashed.set(true);
+            }
             if let (true, Some(h)) = (on.get(), me.get()) {
                 popups
                     .borrow_mut()
@@ -328,6 +346,7 @@ pub(super) fn host_view(
     }
 
     Ok(W2Page {
+        crashed,
         comp_controller,
         controller,
         web_view,

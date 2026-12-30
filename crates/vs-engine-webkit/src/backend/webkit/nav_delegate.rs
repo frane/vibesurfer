@@ -68,6 +68,9 @@ pub(super) struct NavDelegateIvars {
     pub(super) main_response: RefCell<Option<crate::inspector::MainResponse>>,
     /// The intercept proxy's CA (DER), for intercept pages only.
     pub(super) trust_anchor: RefCell<Option<Vec<u8>>>,
+    /// The web content process died. The page's later calls answer
+    /// `EngineError::Crashed` (see `page_mut`).
+    pub(super) crashed: Cell<bool>,
     /// Set for pages with real popup windows (`Engine::set_popups`):
     /// where a new window and a script-closed page are reported.
     pub(super) popups: RefCell<Option<super::PopupQueue>>,
@@ -171,6 +174,7 @@ define_class!(
 
         #[unsafe(method(webViewWebContentProcessDidTerminate:))]
         fn process_terminated(&self, _web_view: &WKWebView) {
+            self.ivars().crashed.set(true);
             if let (Some(q), Some(h)) = (self.ivars().popups.borrow().as_ref(), self.ivars().page.get()) {
                 q.borrow_mut().feed.push(crate::engine::PopupEvent::Crashed(h));
             }
@@ -515,6 +519,7 @@ impl NavDelegate {
             main_became_download: Cell::new(false),
             main_response: RefCell::new(None),
             trust_anchor: RefCell::new(None),
+            crashed: Cell::new(false),
             popups: RefCell::new(None),
             page: Cell::new(None),
         });
@@ -529,6 +534,11 @@ impl NavDelegate {
 
     /// Report new windows and `window.close()` to `queue` (real
     /// popups), or load new windows in place (`None`).
+    /// The page's web content process died.
+    pub(super) fn crashed(&self) -> bool {
+        self.ivars().crashed.get()
+    }
+
     pub(super) fn set_popups(&self, queue: Option<super::PopupQueue>, page: Option<PageHandle>) {
         *self.ivars().popups.borrow_mut() = queue;
         self.ivars().page.set(page);

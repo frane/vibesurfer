@@ -9,9 +9,9 @@
 //! Run as a subcommand: `vs mcp` (Claude Desktop / Claude Code spawn
 //! it via their MCP server config).
 
-mod content;
-mod schema;
-mod tools;
+pub(crate) mod content;
+pub(crate) mod schema;
+pub(crate) mod tools;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;

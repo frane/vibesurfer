@@ -25,7 +25,7 @@ vs-protocol = { path = "../vs-protocol", version = "0.3.8" }
 vs-daemon = { path = "../vs-daemon", version = "0.3.8" }
 vs-engine-webkit = { path = "../vs-engine-webkit", version = "0.3.8" }
 vs-store = { path = "../vs-store", version = "0.3.8" }
-clap = { version = "4", features = ["derive", "wrap_help"] }
+clap = { version = "4", features = ["derive", "wrap_help", "env"] }
 anyhow = "1"
 serde_json = "1"
 tokio = { version = "1", features = ["rt-multi-thread", "net", "sync", "io-util", "io-std", "macros", "signal", "time"] }
@@ -35,6 +35,15 @@ interprocess = "2.4.2"
 rpassword = "7"
 base64 = "0.22.1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+# `vs serve --http`: the network doors (see docs/design/container.md).
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
+rustls-pki-types = { version = "1.9", features = ["std"] }
+ring = "0.17"
+# Remote CLI (`VS_REMOTE`). ring, not aws-lc-rs: no C toolchain or CMake.
+ureq = { version = "3", default-features = false, features = ["rustls-no-provider", "rustls-webpki-roots"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"

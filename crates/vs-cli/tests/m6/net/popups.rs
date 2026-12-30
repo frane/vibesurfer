@@ -206,5 +206,16 @@ fn cell_crash_is_reported() {
             seen = r.stdout.lines().any(|l| l == format!("crash {page}"));
         }
         assert!(seen, "no crash line for {page}");
+        // The dead page answers ENGINE_CRASH, not whatever its next
+        // engine call happened to fail with.
+        let r = sv(&ctx, &s, &["view", &page]);
+        assert!(
+            r.stdout.starts_with("! ENGINE_CRASH"),
+            "view after crash: {}",
+            r.stdout
+        );
+        // The rest of the session and the daemon carry on.
+        let r = sv(&ctx, &s, &["open", &purl(&ctx, "/net.html")]);
+        assert_ok("open after crash", &r);
     }
 }
