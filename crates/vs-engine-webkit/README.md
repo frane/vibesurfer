@@ -45,6 +45,14 @@ vs skill install
 
 This finds Claude Code, Claude Desktop, Cursor, Codex, Antigravity and OpenClaw and gives each the skill file, the MCP server, or both. In Claude Code, `/plugin install frane/vibesurfer` does the same.
 
+## On a server
+
+```
+docker run -p 8080:8080 --shm-size=1g -e VS_TOKEN="$(openssl rand -base64 32)" ghcr.io/frane/vibesurfer
+```
+
+Reach it over HTTP, MCP over HTTP, or with the CLI and skill (`VS_REMOTE`). Every request needs the token, and pages cannot reach private networks or cloud metadata. Kubernetes manifests and details: [docs/container.md](https://github.com/frane/vibesurfer/blob/main/docs/container.md).
+
 ## Thirty seconds
 
 ```
@@ -67,7 +75,7 @@ More in [docs/usage.md](https://github.com/frane/vibesurfer/blob/main/docs/usage
 
 ## Docs
 
-[Install](https://github.com/frane/vibesurfer/blob/main/docs/install.md) · [Usage](https://github.com/frane/vibesurfer/blob/main/docs/usage.md) · [Stealth](https://github.com/frane/vibesurfer/blob/main/docs/stealth.md) · [Protocol](https://github.com/frane/vibesurfer/blob/main/docs/PROTOCOL.md) · [Architecture](https://github.com/frane/vibesurfer/blob/main/docs/ARCHITECTURE.md) · [Known issues](https://github.com/frane/vibesurfer/blob/main/docs/known-issues.md) · [Development](https://github.com/frane/vibesurfer/blob/main/docs/DEVELOPMENT.md) · [Changelog](https://github.com/frane/vibesurfer/blob/main/CHANGELOG.md)
+[Install](https://github.com/frane/vibesurfer/blob/main/docs/install.md) · [Usage](https://github.com/frane/vibesurfer/blob/main/docs/usage.md) · [Stealth](https://github.com/frane/vibesurfer/blob/main/docs/stealth.md) · [Container](https://github.com/frane/vibesurfer/blob/main/docs/container.md) · [Protocol](https://github.com/frane/vibesurfer/blob/main/docs/PROTOCOL.md) · [Architecture](https://github.com/frane/vibesurfer/blob/main/docs/ARCHITECTURE.md) · [Known issues](https://github.com/frane/vibesurfer/blob/main/docs/known-issues.md) · [Development](https://github.com/frane/vibesurfer/blob/main/docs/DEVELOPMENT.md) · [Changelog](https://github.com/frane/vibesurfer/blob/main/CHANGELOG.md)
 
 ## License
 

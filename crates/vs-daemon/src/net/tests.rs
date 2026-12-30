@@ -584,3 +584,91 @@ fn websocket_targets_are_fetched_over_http() {
     assert_eq!(absolute_http("/path"), None);
     assert_eq!(absolute_http("ftp://h/"), None);
 }
+
+// Tunnel mode (remote sessions): the target is checked against the
+// egress policy, TLS is passed through, nothing is recorded.
+
+fn start_tunnel(policy: super::egress::Policy) -> Arc<SessionNet> {
+    SessionNet::start_with(
+        Arc::new(Mitm::new(None, vec![]).unwrap()),
+        Some(Arc::new(policy)),
+        true,
+    )
+    .unwrap()
+}
+
+/// A policy that lets the test reach its own loopback upstream.
+fn loopback_allowed() -> super::egress::Policy {
+    let mut p = super::egress::Policy::default();
+    p.allow_entry("127.0.0.1");
+    p
+}
+
+fn status_of(conn: &mut BufReader<TcpStream>) -> u16 {
+    let head = read_head(conn).unwrap().expect("head");
+    super::http::parse_status_line(&head.line).unwrap().0
+}
+
+#[test]
+fn tunnel_refuses_loopback_private_and_metadata() {
+    let net = start_tunnel(super::egress::Policy::default());
+    let up = upstream();
+    for target in [
+        format!("127.0.0.1:{up}"),
+        format!("localhost:{up}"),
+        "[::1]:443".to_string(),
+        "10.0.0.1:443".to_string(),
+        "169.254.169.254:80".to_string(),
+        "[::ffff:169.254.169.254]:80".to_string(),
+    ] {
+        let mut c = connect(&net);
+        c.get_mut()
+            .write_all(format!("CONNECT {target} HTTP/1.1\r\nHost: {target}\r\n\r\n").as_bytes())
+            .unwrap();
+        assert_eq!(status_of(&mut c), 403, "{target}");
+    }
+    // Absolute-form plain http is checked the same way.
+    let mut c = connect(&net);
+    c.get_mut()
+        .write_all(
+            format!("GET http://127.0.0.1:{up}/x HTTP/1.1\r\nHost: 127.0.0.1:{up}\r\n\r\n")
+                .as_bytes(),
+        )
+        .unwrap();
+    assert_eq!(status_of(&mut c), 403);
+    let blocked = net.take_blocked();
+    assert!(blocked.iter().any(|b| b.class == "metadata"), "{blocked:?}");
+    assert!(blocked.iter().any(|b| b.class == "loopback"), "{blocked:?}");
+    assert!(net.take_blocked().is_empty(), "taken once");
+    // Nothing reached the event stream.
+    assert!(!net.poll(Duration::from_millis(50)).contains("req "));
+}
+
+#[test]
+fn tunnel_passes_bytes_untouched() {
+    let net = start_tunnel(loopback_allowed());
+    let up = upstream();
+    // CONNECT then a plain request inside: the proxy does not parse it.
+    let mut c = connect(&net);
+    c.get_mut()
+        .write_all(format!("CONNECT 127.0.0.1:{up} HTTP/1.1\r\n\r\n").as_bytes())
+        .unwrap();
+    assert_eq!(status_of(&mut c), 200);
+    c.get_mut()
+        .write_all(b"GET /tunnelled HTTP/1.1\r\nHost: x\r\nx-test: t1\r\nConnection: close\r\n\r\n")
+        .unwrap();
+    let mut rest = String::new();
+    c.read_to_string(&mut rest).unwrap();
+    assert!(rest.starts_with("HTTP/1.1 201"), "{rest}");
+    assert!(rest.contains("GET /tunnelled x-test=t1"), "{rest}");
+
+    // Absolute-form plain http goes out in origin form.
+    let mut c = connect(&net);
+    let raw = format!(
+        "GET http://127.0.0.1:{up}/plain HTTP/1.1\r\nHost: 127.0.0.1:{up}\r\nx-test: t2\r\nProxy-Connection: keep-alive\r\n\r\n"
+    );
+    let (status, body) = roundtrip(&mut c, &raw, "GET");
+    assert_eq!(status, 201);
+    assert!(body.contains("GET /plain x-test=t2"), "{body}");
+    assert!(!net.poll(Duration::from_millis(50)).contains("req "));
+}

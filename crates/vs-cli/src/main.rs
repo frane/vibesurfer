@@ -43,14 +43,19 @@ fn refresh_skills() {
 fn main() -> std::process::ExitCode {
     let cli = Cli::parse();
 
-    if let Command::Serve { stop } = cli.command {
+    if let Command::Serve { opts } = &cli.command {
         refresh_skills();
         let paths = vs_daemon::config::Paths::at(
             cli.home
                 .clone()
                 .unwrap_or_else(|| vs_cli::paths::Paths::home().root),
         );
-        if let Err(e) = serve::run(&ServeArgs { paths, stop }) {
+        let args = ServeArgs {
+            paths,
+            stop: opts.stop,
+            opts: opts.clone(),
+        };
+        if let Err(e) = serve::run(&args) {
             eprintln!("error: {e:#}");
             return std::process::ExitCode::from(1);
         }

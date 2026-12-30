@@ -18,10 +18,12 @@
 //! WebKitGTK 6. On **Windows**, with a Win32 message pump and
 //! WebView2.
 
+pub mod http;
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
+mod sandbox;
 #[cfg(target_os = "windows")]
 mod windows;
 #[cfg(target_os = "linux")]
@@ -36,6 +38,152 @@ pub struct ServeArgs {
     /// If true, do not start a daemon — instead, read the PID file,
     /// send SIGTERM, and wait for the socket to disappear.
     pub stop: bool,
+    /// The rest of `vs serve`'s flags (HTTP, sandbox, limits).
+    pub opts: crate::commands::ServeOpts,
+}
+
+/// What `run` settles before the platform starts the engine: the
+/// sandbox mode, and the remote configuration when `--http` is set.
+#[derive(Clone)]
+pub struct Prepared {
+    pub sandbox: &'static str,
+    remote: Option<(
+        vs_daemon::remote::RemoteConfig,
+        std::sync::Arc<http::HttpConfig>,
+    )>,
+}
+
+impl Prepared {
+    /// Serve remote callers when `--http` asked for it. Before any clone
+    /// of the daemon.
+    #[must_use]
+    pub fn attach(&self, daemon: vs_daemon::Daemon) -> vs_daemon::Daemon {
+        match &self.remote {
+            Some((cfg, _)) => daemon.with_remote(cfg.clone()),
+            None => daemon,
+        }
+    }
+
+    fn http(&self) -> Option<std::sync::Arc<http::HttpConfig>> {
+        self.remote.as_ref().map(|(_, h)| h.clone())
+    }
+}
+
+/// Check everything `--http` needs before the engine starts, so a bad
+/// token file or address fails `vs serve` at once.
+fn prepare(args: &ServeArgs, sandbox: &'static str) -> Result<Prepared> {
+    use std::sync::Arc;
+    let o = &args.opts;
+    let Some(addr) = &o.http else {
+        return Ok(Prepared {
+            sandbox,
+            remote: None,
+        });
+    };
+    let addr: std::net::SocketAddr = addr
+        .parse()
+        .with_context(|| format!("--http {addr:?}: expected ADDR:PORT, e.g. 0.0.0.0:8080"))?;
+    let source = match (&o.token_file, std::env::var("VS_TOKEN").ok()) {
+        (Some(f), _) => http::TokenSource::File(f.clone()),
+        (None, Some(t)) if !t.trim().is_empty() => http::TokenSource::Env(t.trim().to_string()),
+        _ => anyhow::bail!(
+            "--http needs tokens: --token-file FILE (name:secret per line) or VS_TOKEN in the environment"
+        ),
+    };
+    let tokens = Arc::new(http::Tokens::new(source)?);
+    let tls = match (&o.tls_cert, &o.tls_key) {
+        (Some(c), Some(k)) => Some((c.clone(), k.clone())),
+        (None, None) => None,
+        _ => anyhow::bail!("--tls-cert and --tls-key go together"),
+    };
+    let mut egress = vs_daemon::net::egress::Policy::default();
+    for a in &o.egress_allow {
+        egress.allow_entry(a);
+    }
+    for d in &o.egress_deny {
+        egress.deny(
+            vs_daemon::net::egress::Cidr::parse(d)
+                .map_err(|e| anyhow::anyhow!("--egress-deny: {e}"))?,
+        );
+    }
+    let limits = vs_daemon::remote::Limits {
+        sessions_per_principal: o.max_sessions,
+        pages_per_principal: o.max_pages,
+        pages_total: o.max_pages_total,
+        session_lifetime: std::time::Duration::from_secs(o.session_lifetime),
+        concurrent_per_principal: o.max_concurrent,
+        file_quota: o.file_quota_mb * 1024 * 1024,
+    };
+    let cfg = vs_daemon::remote::RemoteConfig {
+        egress,
+        limits,
+        files_root: args.paths.root.join("remote"),
+        debug: o.debug_remote,
+    };
+    let http_cfg = http::HttpConfig {
+        addr,
+        tokens,
+        tls,
+        allow_origins: o.allow_origin.clone(),
+        allow_hosts: o.allow_host.clone(),
+        sandbox,
+    };
+    Ok(Prepared {
+        sandbox,
+        remote: Some((cfg, Arc::new(http_cfg))),
+    })
+}
+
+/// `vs serve`: settle the sandbox and the network configuration, then
+/// hand over to the platform's run loop.
+pub fn run(args: &ServeArgs) -> Result<()> {
+    if args.stop {
+        return platform_run(
+            args,
+            &Prepared {
+                sandbox: "engine",
+                remote: None,
+            },
+        );
+    }
+    init_tracing();
+    let sandbox = sandbox::apply(&args.opts.sandbox)?;
+    let prepared = prepare(args, sandbox)?;
+    platform_run(args, &prepared)
+}
+
+/// Serve the local socket, and HTTP when configured, until shutdown.
+/// An HTTP listener that fails (its address taken) ends the daemon.
+pub async fn serve_all(
+    daemon: vs_daemon::Daemon,
+    socket: std::path::PathBuf,
+    prepared: &Prepared,
+    shutdown: tokio::sync::oneshot::Receiver<()>,
+) -> std::io::Result<()> {
+    let Some(cfg) = prepared.http() else {
+        return vs_daemon::server::serve(daemon, socket, shutdown).await;
+    };
+    let (stop_http, http_stopped) = tokio::sync::watch::channel(false);
+    let mut http_task = tokio::spawn(http::run(daemon.clone(), cfg, http_stopped));
+    let mut socket_task =
+        tokio::spawn(async move { vs_daemon::server::serve(daemon, socket, shutdown).await });
+    tokio::select! {
+        r = &mut socket_task => {
+            let _ = stop_http.send(true);
+            let _ = http_task.await;
+            r.unwrap_or_else(|e| Err(std::io::Error::other(e)))
+        }
+        r = &mut http_task => {
+            let msg = match r {
+                Ok(Ok(())) => "HTTP listener stopped".to_string(),
+                Ok(Err(e)) => format!("HTTP listener failed: {e:#}"),
+                Err(e) => format!("HTTP listener panicked: {e}"),
+            };
+            tracing::error!("{msg}");
+            socket_task.abort();
+            Err(std::io::Error::other(msg))
+        }
+    }
 }
 
 /// `vs serve --stop`. Reads the daemon PID file, sends SIGTERM (Unix)
@@ -205,11 +353,11 @@ pub async fn wait_terminate() {
 }
 
 #[cfg(target_os = "linux")]
-pub use linux::run;
+use linux::run as platform_run;
 #[cfg(target_os = "macos")]
-pub use macos::run;
+use macos::run as platform_run;
 #[cfg(target_os = "windows")]
-pub use windows::run;
+use windows::run as platform_run;
 
 fn init_tracing() {
     if tracing::dispatcher::has_been_set() {

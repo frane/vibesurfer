@@ -18,6 +18,7 @@
 //! `https://` URLs. Upstream TLS is verified as usual.
 
 mod classify;
+pub mod egress;
 pub mod emulate;
 pub mod har;
 pub(crate) mod http;
@@ -49,6 +50,8 @@ const BODY_CACHE_BYTES: usize = 16 * 1024 * 1024;
 /// Undrained events kept per session; older ones are dropped and
 /// counted in a `drop <n>` line.
 const MAX_EVENTS: usize = 20_000;
+/// Egress refusals kept per session until a reply reports them.
+const MAX_BLOCKED: usize = 32;
 
 /// A request as the proxy received it (or as overrides changed it).
 #[derive(Debug, Clone)]
@@ -149,6 +152,14 @@ pub struct SessionNet {
     har_replay: Mutex<Vec<har::HarReplay>>,
     /// `vs_trace`: exchanges for the trace's network file.
     trace_record: Mutex<Option<har::HarRecorder>>,
+    /// Remote sessions: what upstream connections may reach.
+    egress: Option<Arc<egress::Policy>>,
+    /// Pass `CONNECT` through without terminating TLS, and plain http
+    /// without recording it: a remote session that does not intercept.
+    pub(crate) tunnel: bool,
+    /// Connections the egress policy refused, newest last, not yet
+    /// reported (see [`SessionNet::take_blocked`]).
+    blocked: Mutex<VecDeque<egress::Blocked>>,
 }
 
 impl SessionNet {
@@ -230,9 +241,19 @@ impl SessionNet {
     /// Bind a proxy on an ephemeral loopback port and start serving.
     /// `mitm` answers the browser's TLS and checks upstream TLS.
     pub fn start(mitm: Arc<Mitm>) -> io::Result<Arc<Self>> {
+        Self::start_with(mitm, None, false)
+    }
+
+    /// [`Self::start`] for a remote session: upstream connections obey
+    /// `egress`, and with `tunnel` TLS passes through untouched.
+    pub fn start_with(
+        mitm: Arc<Mitm>,
+        egress: Option<Arc<egress::Policy>>,
+        tunnel: bool,
+    ) -> io::Result<Arc<Self>> {
         let listener = TcpListener::bind("127.0.0.1:0")?;
         let port = listener.local_addr()?.port();
-        let net = Self::new(port, mitm);
+        let net = Self::new(port, mitm, egress, tunnel);
         let for_thread = net.clone();
         std::thread::Builder::new()
             .name(format!("vs-net-{port}"))
@@ -245,13 +266,21 @@ impl SessionNet {
     /// and downloads, but no network traffic.
     #[must_use]
     pub fn stream_only(mitm: Arc<Mitm>) -> Arc<Self> {
-        Self::new(0, mitm)
+        Self::new(0, mitm, None, false)
     }
 
-    fn new(port: u16, mitm: Arc<Mitm>) -> Arc<Self> {
+    fn new(
+        port: u16,
+        mitm: Arc<Mitm>,
+        egress: Option<Arc<egress::Policy>>,
+        tunnel: bool,
+    ) -> Arc<Self> {
         Arc::new(Self {
             port,
             mitm,
+            egress,
+            tunnel,
+            blocked: Mutex::new(VecDeque::new()),
             insecure: AtomicBool::new(false),
             emulation: Mutex::new(emulate::NetEmulation::default()),
             har_record: Mutex::new(None),
@@ -271,6 +300,29 @@ impl SessionNet {
     #[must_use]
     pub fn port(&self) -> u16 {
         self.port
+    }
+
+    /// The egress policy upstream connections obey, if any.
+    #[must_use]
+    pub fn egress(&self) -> Option<&egress::Policy> {
+        self.egress.as_deref()
+    }
+
+    /// Keep a refusal by the egress policy for the next reply to report.
+    pub(crate) fn note_error(&self, e: &io::Error) {
+        if let Some(b) = egress::blocked_of(e) {
+            tracing::warn!(host = %b.host, addr = %b.addr, class = %b.class, "egress blocked");
+            let mut q = self.blocked.lock().expect("poisoned");
+            if q.len() >= MAX_BLOCKED {
+                q.pop_front();
+            }
+            q.push_back(b.clone());
+        }
+    }
+
+    /// The refusals since the last call, oldest first.
+    pub fn take_blocked(&self) -> Vec<egress::Blocked> {
+        self.blocked.lock().expect("poisoned").drain(..).collect()
     }
 
     /// Stop accepting connections, release held requests and wake
@@ -336,15 +388,21 @@ impl SessionNet {
             .map(|h| h.req.clone())
             .ok_or(FetchError::NotHeld)?;
         let (out, url_changed) = o.apply(&req);
-        proxy::fetch_full(&self.mitm, &out, url_changed, self.insecure())
-            .map(|(status, reason, headers, body)| Fetched {
-                status,
-                reason,
-                url: out.url.clone(),
-                headers,
-                body,
-            })
-            .map_err(|e| FetchError::Network(e.to_string()))
+        proxy::fetch_full(
+            &self.mitm,
+            &out,
+            url_changed,
+            self.insecure(),
+            self.egress(),
+        )
+        .map(|(status, reason, headers, body)| Fetched {
+            status,
+            reason,
+            url: out.url.clone(),
+            headers,
+            body,
+        })
+        .map_err(|e| FetchError::Network(e.to_string()))
     }
 
     /// A kept response body.
@@ -546,8 +604,9 @@ pub(crate) fn fetch_direct(
     mitm: &Mitm,
     req: &ProxyRequest,
     insecure: bool,
+    policy: Option<&egress::Policy>,
 ) -> io::Result<(u16, String, Headers, Vec<u8>)> {
-    proxy::fetch_full(mitm, req, true, insecure)
+    proxy::fetch_full(mitm, req, true, insecure, policy)
 }
 
 /// `res <id> <status> <url> <reason>` plus header lines; the shape

@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use anyhow::{Context as _, Result};
-use vs_daemon::{server, Daemon};
+use vs_daemon::Daemon;
 
 use super::{
     init_tracing, install_panic_hook, instance_or_exit, resolve_master_key, run_stop,
@@ -13,7 +13,7 @@ use super::{
 };
 
 #[allow(clippy::too_many_lines)]
-pub fn run(args: &ServeArgs) -> Result<()> {
+pub fn run(args: &ServeArgs, prepared: &super::Prepared) -> Result<()> {
     use vs_engine_webkit::{backend::webview2::Webview2Backend, Engine, EngineRuntime};
     use windows::Win32::Foundation::{LPARAM, WPARAM};
     use windows::Win32::System::Com::{CoInitializeEx, COINIT_APARTMENTTHREADED};
@@ -68,6 +68,8 @@ pub fn run(args: &ServeArgs) -> Result<()> {
     if let Some(k) = resolve_master_key(&args.paths) {
         daemon = daemon.with_master_key(k);
     }
+    let daemon = prepared.attach(daemon);
+    let prepared = prepared.clone();
 
     let socket = args.paths.socket();
     let pid_path = args.paths.pid_file();
@@ -91,8 +93,9 @@ pub fn run(args: &ServeArgs) -> Result<()> {
             }
             rt.block_on(async move {
                 let (shutdown_tx, shutdown_rx) = tokio::sync::oneshot::channel();
-                let mut server =
-                    tokio::spawn(async move { server::serve(daemon, socket, shutdown_rx).await });
+                let mut server = tokio::spawn(async move {
+                    super::serve_all(daemon, socket, &prepared, shutdown_rx).await
+                });
                 tokio::select! {
                     _ = tokio::signal::ctrl_c() => {
                         tracing::info!("ctrl-c received, shutting down");

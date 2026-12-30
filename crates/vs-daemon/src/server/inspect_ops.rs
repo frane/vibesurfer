@@ -324,6 +324,16 @@ fn render_eval(daemon: &Daemon, session_id: &str, page_id: &str, req: &Request) 
     match daemon.inspect_eval(session_id, page_id, frame.as_deref(), &expr) {
         Ok(EvalResult::Ok { value, js_type }) => {
             let len = value.len();
+            // A string with a line break went out raw, and a blank line
+            // inside it ended the reply early (an HTML document has
+            // them): the rest arrived as the next reply's head. Such a
+            // string goes out JSON-quoted instead; `len` stays the raw
+            // length.
+            let value = if value.contains(['\n', '\r']) {
+                serde_json::to_string(&value).unwrap_or(value)
+            } else {
+                value
+            };
             let body = if truncate && len > max {
                 format!(
                     "result={}...\ntype={js_type} len={len}\n",

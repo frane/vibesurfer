@@ -44,6 +44,16 @@ impl Paths {
     /// `vs status` doesn't side-effect.
     #[must_use]
     pub fn caller_session(&self, caller_key: &str) -> PathBuf {
+        // Session ids of a remote daemon (`VS_REMOTE`) are kept apart
+        // from the local daemon's, per remote.
+        if let Some(url) = crate::remote::configured() {
+            return self
+                .root
+                .join("remote")
+                .join(crate::remote::key(&url))
+                .join("callers")
+                .join(caller_key);
+        }
         self.root.join("callers").join(caller_key)
     }
 

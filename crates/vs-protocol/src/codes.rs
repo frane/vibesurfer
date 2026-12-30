@@ -154,6 +154,7 @@ code_enum! {
         HiddenTarget => "hidden_target",
         MarkReaimed => "mark_reaimed",
         StoragePartial => "storage_partial",
+        EgressBlocked => "egress_blocked",
     }
 }
 

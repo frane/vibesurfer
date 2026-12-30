@@ -61,10 +61,7 @@ impl Engine for Webview2Backend {
             ticket,
             Opening {
                 url: url.to_string(),
-                origin: (
-                    store.key().map(str::to_string),
-                    matches!(store, DataStore::Proxied { .. }),
-                ),
+                origin: (store.key().map(str::to_string), store.intercepts()),
                 stage: OpeningStage::Launch(host, launching),
             },
         );

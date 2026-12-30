@@ -16,8 +16,11 @@ impl SessionState {
         if let Some(net) = &self.net {
             return Ok(net.clone());
         }
-        let net = SessionNet::start(daemon.mitm()?)
-            .map_err(|e| DaemonError::Other(anyhow::anyhow!("intercept proxy: {e}")))?;
+        // A remote session that does not intercept gets a tunnel: its
+        // TLS passes through untouched, only the target is checked.
+        let tunnel = self.egress.is_some() && !self.intercept;
+        let net = SessionNet::start_with(daemon.mitm()?, self.egress.clone(), tunnel)
+            .map_err(|e| DaemonError::Other(anyhow::anyhow!("session proxy: {e}")))?;
         if self.popups {
             net.set_popups_settled(daemon.popups_settled_fn());
         }
@@ -30,7 +33,9 @@ impl SessionState {
     /// The session's event stream: its proxy when it intercepts, else a
     /// stream of its own (page events, popups, dialogs, downloads).
     pub(crate) fn event_stream(&mut self, daemon: &Daemon) -> Result<Arc<SessionNet>> {
-        if self.intercept {
+        // A remote session's proxy is its stream too: one proxy per
+        // session, and its pages must go through that one.
+        if self.intercept || self.egress.is_some() {
             return self.running_net(daemon);
         }
         if let Some(net) = &self.net {
@@ -83,7 +88,7 @@ impl Daemon {
         let s = sessions
             .get_mut(session_id)
             .ok_or_else(|| DaemonError::UnknownSession(session_id.to_string()))?;
-        if s.intercept || s.net.is_some() {
+        if s.intercept || s.egress.is_some() || s.net.is_some() {
             return s.event_stream(self);
         }
         Err(DaemonError::BadRequest(

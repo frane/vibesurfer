@@ -237,3 +237,70 @@ jobs:
           fi
           cd npm
           npm publish --access public --provenance
+
+  # The container image (docs/container.md), from the Linux tarball this
+  # release just uploaded, checked against checksums.txt. Nothing is
+  # compiled here. The image must start and answer /health before it is
+  # pushed. amd64 only for now. A new GHCR package is private until it is
+  # made public once in its package settings.
+  image:
+    name: container image
+    needs: checksums
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+      - name: Resolve version
+        id: ver
+        run: |
+          if [ "${{ github.event_name }}" = "workflow_dispatch" ]; then
+            echo "version=${{ inputs.version }}" >> "$GITHUB_OUTPUT"
+          else
+            echo "version=${GITHUB_REF_NAME}" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Checksum of the Linux tarball
+        id: sum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ steps.ver.outputs.version }}"
+          gh release download "${v}" --pattern checksums.txt --repo "${GITHUB_REPOSITORY}"
+          f="vs-${v}-x86_64-unknown-linux-gnu.tar.gz"
+          sha=$(awk -v f="${f}" '$2 == f { print $1 }' checksums.txt)
+          if [ -z "${sha}" ]; then
+            echo "no checksum for ${f} in checksums.txt"
+            exit 1
+          fi
+          echo "sha=${sha}" >> "$GITHUB_OUTPUT"
+      - name: Build
+        run: |
+          v="${{ steps.ver.outputs.version }}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          docker build \
+            --build-arg VS_VERSION="${v}" \
+            --build-arg VS_SHA256="${{ steps.sum.outputs.sha }}" \
+            --label org.opencontainers.image.version="${v#v}" \
+            -t "${image}:${v#v}" -t "${image}:latest" .
+          echo "IMAGE=${image}" >> "$GITHUB_ENV"
+          echo "TAG=${v#v}" >> "$GITHUB_ENV"
+      - name: Smoke test
+        run: |
+          docker run -d --name smoke --shm-size=1g --read-only \
+            --tmpfs /tmp --tmpfs /var/lib/vibesurfer:uid=10001,gid=10001 \
+            --cap-drop ALL --security-opt no-new-privileges \
+            -e VS_TOKEN="$(openssl rand -base64 32)" -p 8080:8080 "${IMAGE}:${TAG}"
+          for _ in $(seq 1 30); do
+            curl -fs http://127.0.0.1:8080/health && exit 0
+            sleep 1
+          done
+          docker logs smoke
+          exit 1
+      - name: Push
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          echo "${GH_TOKEN}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+          docker push "${IMAGE}:${TAG}"
+          docker push "${IMAGE}:latest"

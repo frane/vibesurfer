@@ -62,6 +62,7 @@ impl Engine for WpeBackend {
             None => WebView::new(),
             Some(key) => {
                 let port = store.proxy_port();
+                let intercepts = store.intercepts();
                 let session = self
                     .isolated_sessions
                     .entry(key.to_string())
@@ -80,8 +81,12 @@ impl Engine for WpeBackend {
                             // connection of this session ends at the
                             // proxy, which verifies upstream itself, so
                             // certificate errors are ignored here, for
-                            // this network session only.
-                            s.set_tls_errors_policy(webkit6::TLSErrorsPolicy::Ignore);
+                            // this network session only. A filtering
+                            // proxy tunnels TLS untouched, so its
+                            // sessions keep checking certificates.
+                            if intercepts {
+                                s.set_tls_errors_policy(webkit6::TLSErrorsPolicy::Ignore);
+                            }
                         }
                         s
                     });

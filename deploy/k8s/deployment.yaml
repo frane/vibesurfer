@@ -1,0 +1,105 @@
+# One replica: sessions live in the daemon's memory, so a second replica
+# would not know the first one's sessions. Recreate, not RollingUpdate,
+# for the same reason.
+#
+# The pod meets the "restricted" Pod Security Standard. Nothing in it
+# carries cluster credentials (no service account token, no service
+# links): without WebKit's sandbox, a compromised web process runs as
+# this pod.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: vibesurfer
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: vibesurfer
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: vibesurfer
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 20
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: vibesurfer
+          image: ghcr.io/frane/vibesurfer
+          args:
+            - --http
+            - 0.0.0.0:8080
+            - --token-file
+            - /run/secrets/vibesurfer/tokens
+            - --sandbox
+            - auto
+          ports:
+            - name: http
+              containerPort: 8080
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "1"
+              memory: 1536Mi
+            limits:
+              cpu: "2"
+              memory: 3Gi
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 2
+            failureThreshold: 30
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 20
+            timeoutSeconds: 8
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 8
+          volumeMounts:
+            - name: state
+              mountPath: /var/lib/vibesurfer
+            - name: tmp
+              mountPath: /tmp
+            - name: shm
+              mountPath: /dev/shm
+            - name: tokens
+              mountPath: /run/secrets/vibesurfer
+              readOnly: true
+      volumes:
+        - name: state
+          emptyDir:
+            sizeLimit: 2Gi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 512Mi
+        # WebKit keeps shared memory here; the runtime default (64 MiB)
+        # crashes larger pages.
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: 1Gi
+        - name: tokens
+          secret:
+            secretName: vibesurfer-tokens
+            defaultMode: 0400

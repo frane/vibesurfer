@@ -233,6 +233,10 @@ Trusted clicks (v0.1.11+): every backend routes `vs act click` and the cursor pr
 
 `vs status` reports the active backend's capabilities; the CLI surfaces the protocol error `ENGINE_UNSUPPORTED` if you try a primitive the active backend doesn't implement.
 
+## Remote daemon
+
+With `VS_REMOTE=<url>` and `VS_TOKEN=<secret>` set, every call goes to a `vs serve --http` daemon (a container). Same commands; captures and downloads still land in the local paths below. There, `auth`, `prompt-*`, `pending` and `watch` are refused (`! POLICY_DENY remote`), path arguments are file names, and pages cannot reach loopback, private networks or cloud metadata: such a load fails with `? egress_blocked <class> <host> <addr>`.
+
 ## Where things live
 
 | Path | What |

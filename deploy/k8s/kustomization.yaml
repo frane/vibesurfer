@@ -1,0 +1,20 @@
+# vibesurfer on Kubernetes. See docs/container.md.
+#
+# Create the token Secret first (never commit a real one):
+#   kubectl create secret generic vibesurfer-tokens \
+#     --from-literal=tokens="myclient:$(openssl rand -base64 32)"
+# then:
+#   kubectl apply -k deploy/k8s
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+labels:
+  - pairs:
+      app.kubernetes.io/name: vibesurfer
+    includeSelectors: false
+resources:
+  - deployment.yaml
+  - service.yaml
+  - networkpolicy.yaml
+images:
+  - name: ghcr.io/frane/vibesurfer
+    newTag: "0.4.0"

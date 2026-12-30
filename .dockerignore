@@ -1,0 +1,5 @@
+# Neither Dockerfile copies from the build context: `Dockerfile` takes
+# `vs` from a release tarball or a named context (`--build-context
+# vsbin=<dir>`), and `Dockerfile.linux-test` mounts the tree at run time.
+# Sending target/ (gigabytes) to the builder bought nothing.
+*

@@ -15,6 +15,7 @@ pub mod commands;
 pub mod flow;
 pub mod mcp;
 pub mod paths;
+pub mod remote;
 pub mod serve;
 pub mod skill_install;
 pub mod spawn;

@@ -145,6 +145,8 @@ pub struct WkBackend {
     loopback_hint: HashMap<usize, bool>,
     /// The lean pages' content rule list, compiled on first use.
     lean_rules: Option<Retained<objc2_web_kit::WKContentRuleList>>,
+    /// The filtered stores' egress rules, compiled on first use.
+    egress_rules: Option<Retained<objc2_web_kit::WKContentRuleList>>,
 }
 
 impl WkBackend {
@@ -159,6 +161,7 @@ impl WkBackend {
             popup_queue: PopupQueue::default(),
             loopback_hint: HashMap::new(),
             lean_rules: None,
+            egress_rules: None,
         }
     }
 
@@ -330,10 +333,16 @@ impl WkBackend {
 
     fn page_mut(&mut self, h: PageHandle) -> EngineResult<&mut WkPage> {
         self.sync_popups();
-        self.pages.get_mut(&h).ok_or(EngineError::NotFound {
+        let p = self.pages.get_mut(&h).ok_or(EngineError::NotFound {
             kind: "page",
             id: h.0.to_string(),
-        })
+        })?;
+        // Its web content process died: every later call but `close`
+        // answers `Crashed` (`! ENGINE_CRASH`).
+        if p.nav_delegate.crashed() {
+            return Err(EngineError::Crashed);
+        }
+        Ok(p)
     }
 }
 

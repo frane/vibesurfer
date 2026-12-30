@@ -16,6 +16,20 @@ use crate::engine::{EngineError, EngineResult};
 
 use crate::backend::common::LEAN_RULES as RULES;
 
+/// Filtered stores (sessions opened over the network) on macOS: loads
+/// of link-local and `.local` hosts named literally are blocked in the
+/// engine. Network.framework sends a top-level load of `169.254.x.x`
+/// and mDNS names past the store's proxy, where the egress policy would
+/// have refused them (loopback and private addresses do reach the proxy,
+/// so `--egress-allow` still decides for those). Names that resolve to
+/// link-local addresses go through the proxy and are refused there.
+const EGRESS_LOCAL_RULES: &str = r#"[
+{"trigger":{"url-filter":"^[a-z]+://([^/@]*@)?169\\.254\\."},"action":{"type":"block"}},
+{"trigger":{"url-filter":"^[a-z]+://([^/@]*@)?[^/:]*\\.local[:/]"},"action":{"type":"block"}},
+{"trigger":{"url-filter":"^[a-z]+://([^/@]*@)?\\[fe[89ab]"},"action":{"type":"block"}},
+{"trigger":{"url-filter":"^[a-z]+://([^/@]*@)?\\[::ffff:a9fe:"},"action":{"type":"block"}}
+]"#;
+
 type Slot = Rc<RefCell<Option<Result<Retained<WKContentRuleList>, String>>>>;
 
 /// Turn off the back/forward cache: it keeps the previous site's
@@ -35,6 +49,19 @@ pub(super) fn drop_back_forward_cache(web_view: &objc2_web_kit::WKWebView) {
 
 /// Compile [`RULES`] once per engine.
 pub(super) fn compile(mtm: MainThreadMarker) -> EngineResult<Retained<WKContentRuleList>> {
+    compile_rules(mtm, "vs-lean", RULES)
+}
+
+/// Compile the filtered stores' egress rules once per engine.
+pub(super) fn compile_egress(mtm: MainThreadMarker) -> EngineResult<Retained<WKContentRuleList>> {
+    compile_rules(mtm, "vs-egress", EGRESS_LOCAL_RULES)
+}
+
+fn compile_rules(
+    mtm: MainThreadMarker,
+    id: &str,
+    rules: &str,
+) -> EngineResult<Retained<WKContentRuleList>> {
     let store = unsafe { WKContentRuleListStore::defaultStore(mtm) }
         .ok_or_else(|| EngineError::Other("no content rule list store".into()))?;
     let slot: Slot = Rc::default();
@@ -51,8 +78,8 @@ pub(super) fn compile(mtm: MainThreadMarker) -> EngineResult<Retained<WKContentR
     });
     unsafe {
         store.compileContentRuleListForIdentifier_encodedContentRuleList_completionHandler(
-            Some(&NSString::from_str("vs-lean")),
-            Some(&NSString::from_str(RULES)),
+            Some(&NSString::from_str(id)),
+            Some(&NSString::from_str(rules)),
             Some(&block),
         );
     }
@@ -61,7 +88,7 @@ pub(super) fn compile(mtm: MainThreadMarker) -> EngineResult<Retained<WKContentR
     let result = slot.borrow_mut().take();
     match result {
         Some(Ok(list)) => Ok(list),
-        Some(Err(e)) => Err(EngineError::Other(format!("lean rules: {e}"))),
+        Some(Err(e)) => Err(EngineError::Other(format!("{id} rules: {e}"))),
         None => Err(EngineError::Timeout {
             budget: Duration::from_secs(10),
             primitive: "lean",

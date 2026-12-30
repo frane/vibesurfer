@@ -124,12 +124,16 @@ pub(super) fn host_page(web_view: &WebView, popups: &Popups) -> WpePage {
             }
         });
     }
-    // The web process died: report it.
+    // The web process died: report it, and refuse the page's later
+    // calls with `Crashed` (see `page_mut`).
+    let crashed = Rc::new(Cell::new(false));
     {
         let on = popups_on.clone();
         let me = me.clone();
         let popups = popups.clone();
+        let crashed = crashed.clone();
         web_view.connect_web_process_terminated(move |_, _| {
+            crashed.set(true);
             if let (true, Some(h)) = (on.get(), me.get()) {
                 popups
                     .borrow_mut()
@@ -157,6 +161,7 @@ pub(super) fn host_page(web_view: &WebView, popups: &Popups) -> WpePage {
     let download_hook = install_download_capture(web_view, &downloads);
     let main_response = install_response_capture(web_view);
     WpePage {
+        crashed,
         web_view: web_view.clone(),
         window,
         inspector,

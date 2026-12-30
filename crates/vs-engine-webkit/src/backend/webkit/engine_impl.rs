@@ -51,6 +51,15 @@ impl Engine for WkBackend {
         super::disable_writing_tools(&config);
 
         let ucc = unsafe { config.userContentController() };
+        // A filtered store's literal loopback/link-local/.local loads
+        // are blocked here; Network.framework sends some past the proxy.
+        if store.egress_filtered() {
+            if self.egress_rules.is_none() {
+                self.egress_rules = Some(super::lean::compile_egress(mtm)?);
+            }
+            let rules = self.egress_rules.clone().expect("compiled above");
+            unsafe { ucc.addContentRuleList(&rules) };
+        }
         // Native-input shim, in every frame (see INPUT_SHIM_JS).
         add_document_start_script(mtm, &ucc, INPUT_SHIM_JS);
         // AppKit reports our pointer, not the hardware one (see hook_pointer).

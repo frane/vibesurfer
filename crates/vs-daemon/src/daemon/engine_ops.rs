@@ -52,6 +52,19 @@ impl Daemon {
         );
         self.audit_call(ctx, |_ctx| {
             self.require_session(session_id)?;
+            // A skill is a directory directly under skills/: `..`, a
+            // separator or an absolute name would read SKILL.md files
+            // anywhere on the machine.
+            let plain = !name.is_empty()
+                && name != "."
+                && name != ".."
+                && !name.contains(['/', '\\'])
+                && !std::path::Path::new(name).is_absolute();
+            if !plain {
+                return Err(DaemonError::BadRequest(format!(
+                    "skill name {name:?}: a name from `vs skill list`"
+                )));
+            }
             let path = self.inner.skills_dir.join(name).join("SKILL.md");
             let body = std::fs::read_to_string(&path).map_err(|e| match e.kind() {
                 std::io::ErrorKind::NotFound => DaemonError::BadRequest(format!(

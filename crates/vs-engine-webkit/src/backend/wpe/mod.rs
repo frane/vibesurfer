@@ -45,6 +45,10 @@ use loading::wait_for_load;
 
 struct WpePage {
     web_view: WebView,
+    /// Its web process died. Every later call but `close` answers
+    /// `EngineError::Crashed` (`! ENGINE_CRASH`); the caller opens a new
+    /// page.
+    crashed: Rc<Cell<bool>>,
     /// Hidden host window that owns `web_view` as its single child.
     /// Required so the WebView has a `GdkSurface` on the X display —
     /// without it XTest's synthetic input has no window to land on.
@@ -272,10 +276,14 @@ impl WpeBackend {
 
     fn page_mut(&mut self, h: PageHandle) -> EngineResult<&mut WpePage> {
         self.sync_popups();
-        self.pages.get_mut(&h).ok_or(EngineError::NotFound {
+        let p = self.pages.get_mut(&h).ok_or(EngineError::NotFound {
             kind: "page",
             id: h.0.to_string(),
-        })
+        })?;
+        if p.crashed.get() {
+            return Err(EngineError::Crashed);
+        }
+        Ok(p)
     }
 }
 

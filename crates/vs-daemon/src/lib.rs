@@ -23,6 +23,7 @@ pub mod locate;
 pub mod net;
 pub mod page_state;
 pub mod redact;
+pub mod remote;
 pub mod server;
 pub mod tokens;
 pub mod transport;
