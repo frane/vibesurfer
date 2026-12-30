@@ -125,7 +125,7 @@ where
     let Ok([left, top, width, height]) = serde_json::from_str::<[f64; 4]>(&unwrapped) else {
         return Ok(None);
     };
-    Ok((width > 0.5 && height > 0.5).then(|| (left + width / 2.0, top + height / 2.0)))
+    Ok((width > 0.5 && height > 0.5).then_some((left + width / 2.0, top + height / 2.0)))
 }
 
 pub(crate) fn run_act<F>(eval: F, target: &ActTarget, action: &Action) -> EngineResult<()>
