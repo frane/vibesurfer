@@ -4,7 +4,7 @@ All notable changes to vibesurfer are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [0.4.0] - 2026-12-30
 
 ### Added
 - `vs serve --http ADDR`: the daemon over the network, for servers and clusters. One listener, three doors on the same primitives: `POST /v1/render` (a URL in; HTML, text, tree, screenshot, HTTP status out), every MCP tool as `POST /v1/tools/{name}`, MCP over streamable HTTP at `/mcp`, and `POST /v1/wire` for the CLI. Every request needs a bearer token (`VS_TOKEN`, or `--token-file` with one `name:secret` per line, re-read on `SIGHUP`), on loopback too, since the browser shares the host's loopback. Sessions belong to the token that opened it; another token's sessions, pages and files answer `NOT_FOUND`. See `docs/container.md`.
